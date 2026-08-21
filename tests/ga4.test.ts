@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest'
+import { createGa4Client, toRowObjects, validatePropertyId } from '../src/ga4/client.js'
+import { AnalyticsKitConfigError } from '../src/config.js'
+
+const ENV = {
+  GA4_PROPERTY_ID: '424218561',
+  GOOGLE_SERVICE_ACCOUNT_EMAIL: 'sa@project.iam.gserviceaccount.com',
+  GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: 'placeholder-not-used',
+}
+
+const stubAuth = { getAccessToken: async () => 'stub-token' }
+
+describe('validatePropertyId', () => {
+  it('accepts numeric property IDs', () => {
+    expect(validatePropertyId('123456')).toBe('123456')
+  })
+
+  it('rejects measurement IDs', () => {
+    expect(() => validatePropertyId('G-ABC123')).toThrow(AnalyticsKitConfigError)
+  })
+})
+
+describe('createGa4Client', () => {
+  it('throws when required config is missing', () => {
+    expect(() => createGa4Client({ env: {} })).toThrow(/GA4_PROPERTY_ID/)
+  })
+
+  it('sends a runReport request to the right endpoint', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} })
+      return Response.json({
+        dimensionHeaders: [{ name: 'country' }],
+        metricHeaders: [{ name: 'sessions', type: 'INTEGER' }],
+        rows: [{ dimensionValues: [{ value: 'China' }], metricValues: [{ value: '42' }] }],
+        rowCount: 1,
+      })
+    }) as typeof fetch
+
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+    const report = await client.runReport({
+      dateRanges: [{ startDate: '29daysAgo', endDate: 'today' }],
+      dimensions: [{ name: 'country' }],
+      metrics: [{ name: 'sessions' }],
+    })
+
+    expect(calls[0]?.url).toBe(
+      'https://analyticsdata.googleapis.com/v1beta/properties/424218561:runReport',
+    )
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body.dateRanges[0]).toMatchObject({ startDate: '29daysAgo', endDate: 'today' })
+    expect(body.limit).toBe(10_000)
+    expect(report.rows?.[0]?.metricValues?.[0]?.value).toBe('42')
+  })
+
+  it('paginates runReportAll using rowCount and offset', async () => {
+    let pageIndex = 0
+    const calls: Array<{ init: RequestInit }> = []
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} })
+      pageIndex += 1
+      return Response.json({
+        rows:
+          pageIndex === 1
+            ? Array.from({ length: 2 }, (_, i) => ({ metricValues: [{ value: String(i) }] }))
+            : [{ metricValues: [{ value: 'last' }] }],
+        rowCount: 3,
+      })
+    }) as typeof fetch
+
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+    const rows = await client.runReportAll(
+      {
+        dateRanges: [{ startDate: '2026-07-01', endDate: '2026-07-31' }],
+        metrics: [{ name: 'sessions' }],
+      },
+      { pageSize: 2 },
+    )
+
+    expect(rows).toHaveLength(3)
+    expect(JSON.parse(String(calls[1]?.init.body)).offset).toBe('2')
+  })
+
+  it('converts rows to objects via toRowObjects', () => {
+    const report = {
+      dimensionHeaders: [{ name: 'country' }, { name: 'device' }],
+      metricHeaders: [{ name: 'sessions', type: 'INTEGER' }],
+      rows: [
+        {
+          dimensionValues: [{ value: 'China' }, { value: 'mobile' }],
+          metricValues: [{ value: '42' }],
+        },
+      ],
+    }
+    expect(toRowObjects(report as never)[0]).toEqual({
+      country: 'China',
+      device: 'mobile',
+      sessions: '42',
+    })
+  })
+})
