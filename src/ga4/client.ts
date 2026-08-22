@@ -72,6 +72,7 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
     }
     const limit =
       requireIntParam('limit', params.limit, 1, GA4_MAX_ROW_LIMIT) ?? 10_000
+    const offsetParam = requireOffsetString(params.offset)
 
     const url = `${API_BASE}/${propertyId}:runReport`
     const token = await auth.getAccessToken()
@@ -91,7 +92,7 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
           metricFilter: params.metricFilter,
           orderBys: params.orderBys,
           limit,
-          offset: params.offset !== undefined ? String(params.offset) : undefined,
+          offset: offsetParam,
           keepEmptyRows: params.keepEmptyRows,
           returnPropertyQuota: params.returnPropertyQuota,
         }),
@@ -113,14 +114,12 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
     params: RunReportParams,
     pagination: { maxRows?: number; pageSize?: number } = {},
   ): Promise<RunReportResponse['rows']> {
+    requireIntParam('limit', params.limit, 1, GA4_MAX_ROW_LIMIT)
     requireIntParam('pageSize', pagination.pageSize, 1, GA4_MAX_ROW_LIMIT)
     const maxRows = requireIntParam('maxRows', pagination.maxRows, 1) ?? Number.POSITIVE_INFINITY
-    const pageSize =
-      Math.min(pagination.pageSize ?? params.limit ?? 10_000, GA4_MAX_ROW_LIMIT)
+    const pageSize = pagination.pageSize ?? params.limit ?? 10_000
     const allRows: NonNullable<RunReportResponse['rows']> = []
-    const initialOffset =
-      requireIntParam('offset', typeof params.offset === 'string' ? Number(params.offset) : params.offset, 0) ?? 0
-    let offset = initialOffset
+    let offset = parsePaginatedOffset(params.offset) ?? 0
 
     while (allRows.length < maxRows) {
       const page = await runReport({ ...params, limit: pageSize, offset })
@@ -153,6 +152,32 @@ export function toRowObjects(
     })
     return result
   })
+}
+
+function requireOffsetString(offset: number | string | undefined): string | undefined {
+  if (offset === undefined) return undefined
+  if (typeof offset === 'string') {
+    if (!/^\d+$/.test(offset)) {
+      throw new AnalyticsKitConfigError(
+        `"offset" must be an integer or a decimal digit string, got "${offset}"`,
+      )
+    }
+    return offset
+  }
+  requireIntParam('offset', offset, 0)
+  return String(offset)
+}
+
+function parsePaginatedOffset(offset: number | string | undefined): number | undefined {
+  const text = requireOffsetString(offset)
+  if (text === undefined) return undefined
+  const value = Number(text)
+  if (!Number.isSafeInteger(value)) {
+    throw new AnalyticsKitConfigError(
+      `"offset" exceeds the safe integer range supported for pagination, got "${text}"`,
+    )
+  }
+  return value
 }
 
 export function validatePropertyId(propertyId: string): string {

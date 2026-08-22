@@ -113,7 +113,7 @@ export function createClarityClient(
   async function listSessions(params: ListSessionsParams): Promise<unknown> {
     const count = requireIntParam('count', params.count, 1, 250) ?? 100
     const sortBy = params.sortBy ?? 'SessionStart_DESC'
-    if (!(sortBy in CLARITY_SORT_ENUM)) {
+    if (!Object.hasOwn(CLARITY_SORT_ENUM, sortBy)) {
       throw new AnalyticsKitConfigError(
         `Invalid sortBy "${String(sortBy)}". Valid options: ${Object.keys(CLARITY_SORT_ENUM).join(', ')}`,
       )

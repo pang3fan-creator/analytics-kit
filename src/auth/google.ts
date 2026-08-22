@@ -1,5 +1,5 @@
 import { importPKCS8, SignJWT } from 'jose'
-import { createTimeoutSignal } from '../config.js'
+import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
 import { AnalyticsKitError, wrapRequestError } from '../errors.js'
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -47,6 +47,7 @@ export class GoogleAuth {
   private normalizedKey: string | null = null
 
   constructor(options: GoogleAuthOptions) {
+    validateTimeoutMs(options.timeoutMs)
     this.clientEmail = options.clientEmail
     this.privateKey = options.privateKey
     this.scopes = options.scopes ?? [GSC_READONLY_SCOPE, GA4_READONLY_SCOPE]
@@ -118,6 +119,7 @@ export class GoogleAuth {
       throw new AnalyticsKitError('Google token exchange returned no access_token', {
         platform: 'google-auth',
         url: GOOGLE_TOKEN_URL,
+        kind: 'parse',
       })
     }
     const expiresInSec =
@@ -134,7 +136,15 @@ export class GoogleAuth {
     if (!this.normalizedKey) {
       this.normalizedKey = normalizePrivateKey(this.privateKey)
     }
-    const key = await importPKCS8(this.normalizedKey, 'RS256')
+    let key: CryptoKey
+    try {
+      key = await importPKCS8(this.normalizedKey, 'RS256')
+    } catch (error) {
+      throw new AnalyticsKitConfigError(
+        'Invalid service account private key: the PEM content could not be parsed as an RS256 PKCS#8 key',
+        { cause: error },
+      )
+    }
     const issuedAt = Math.floor(this.now() / 1000)
     return new SignJWT({ scope: this.scopes.join(' ') })
       .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
@@ -147,6 +157,7 @@ export class GoogleAuth {
 }
 
 const sharedAuthInstances = new Map<string, GoogleAuth>()
+const MAX_SHARED_AUTH_INSTANCES = 8
 const functionIds = new WeakMap<object, number>()
 let nextFunctionId = 1
 
@@ -157,11 +168,6 @@ function functionId(fn: object): string {
     functionIds.set(fn, id)
   }
   return String(id)
-}
-
-function privateKeyFingerprint(privateKey: string): string {
-  const normalized = privateKey.trim()
-  return `${normalized.length}:${normalized.slice(-32)}`
 }
 
 export interface SharedGoogleAuthOptions {
@@ -178,7 +184,7 @@ export function getSharedGoogleAuth(
   const { fetchImpl, now, timeoutMs } = options
   const cacheKey = [
     credentials.clientEmail,
-    privateKeyFingerprint(credentials.privateKey),
+    credentials.privateKey.trim(),
     [...scopes].sort().join(' '),
     fetchImpl ? `fetch:${functionId(fetchImpl)}` : 'default',
     now ? `now:${functionId(now)}` : 'default',
@@ -188,6 +194,11 @@ export function getSharedGoogleAuth(
   if (!instance) {
     instance = new GoogleAuth({ ...credentials, scopes, fetchImpl, now, timeoutMs })
     sharedAuthInstances.set(cacheKey, instance)
+    while (sharedAuthInstances.size > MAX_SHARED_AUTH_INSTANCES) {
+      const oldest = sharedAuthInstances.keys().next().value
+      if (oldest === undefined) break
+      sharedAuthInstances.delete(oldest)
+    }
   }
   return instance
 }
@@ -200,9 +211,8 @@ export function normalizePrivateKey(privateKey: string): string {
   const unescaped = privateKey.includes('\\n') ? privateKey.replace(/\\n/g, '\n') : privateKey
   const trimmed = unescaped.trim()
   if (!trimmed.startsWith('-----BEGIN')) {
-    throw new AnalyticsKitError(
+    throw new AnalyticsKitConfigError(
       'Invalid service account private key: expected PEM text starting with -----BEGIN PRIVATE KEY-----',
-      { platform: 'google-auth' },
     )
   }
   return trimmed

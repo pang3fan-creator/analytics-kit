@@ -88,6 +88,24 @@ describe('timeoutMs', () => {
   it('rejects non-positive values', () => {
     expect(() => createGscClient({ env: ENV, timeoutMs: 0 })).toThrow(AnalyticsKitConfigError)
   })
+
+  it('rejects non-integer and overflowing values', () => {
+    expect(() => createGscClient({ env: ENV, timeoutMs: 0.5 })).toThrow(AnalyticsKitConfigError)
+    expect(() => createGscClient({ env: ENV, timeoutMs: 4_294_967_296 })).toThrow(
+      AnalyticsKitConfigError,
+    )
+  })
+
+  it('does not fall back to process.env when an explicit empty siteUrl is given', () => {
+    const saved = process.env.GSC_SITE_URL
+    process.env.GSC_SITE_URL = 'https://stale-env.com/'
+    try {
+      expect(() => createGscClient({ siteUrl: '' })).toThrow(/GSC_SITE_URL/)
+    } finally {
+      if (saved === undefined) delete process.env.GSC_SITE_URL
+      else process.env.GSC_SITE_URL = saved
+    }
+  })
 })
 
 describe('transport error wrapping', () => {
@@ -186,6 +204,26 @@ describe('pagination validation', () => {
     await expect(
       client.searchAnalyticsAll({ startDate: '2026-08-01', endDate: '2026-08-02', startRow: -5 }),
     ).rejects.toThrow(/startRow/)
+  })
+
+  it('rejects over-limit explicit rowLimit in searchAnalyticsAll without hitting the API', async () => {
+    let fetchCalls = 0
+    const client = createGscClient({
+      env: ENV,
+      auth: stubAuth,
+      fetchImpl: (async () => {
+        fetchCalls += 1
+        return Response.json({ rows: [] })
+      }) as typeof fetch,
+    })
+    await expect(
+      client.searchAnalyticsAll({
+        startDate: '2026-08-01',
+        endDate: '2026-08-02',
+        rowLimit: 25_001,
+      }),
+    ).rejects.toThrow(/rowLimit/)
+    expect(fetchCalls).toBe(0)
   })
 })
 

@@ -75,6 +75,17 @@ describe('createKdClient', () => {
     )
   })
 
+  it('does not fall back to process.env when an explicit empty token is given', () => {
+    const saved = process.env.KD_API_TOKEN
+    process.env.KD_API_TOKEN = 'stale-env-token'
+    try {
+      expect(() => createKdClient({ apiToken: '' })).toThrow(/KD_API_TOKEN/)
+    } finally {
+      if (saved === undefined) delete process.env.KD_API_TOKEN
+      else process.env.KD_API_TOKEN = saved
+    }
+  })
+
   it('builds the request with encoded keyword and bearer auth', async () => {
     const { fetchImpl, calls } = createMockFetch(() => Response.json(SAMPLE_RESULT))
     const client = createKdClient({ apiToken: 'tok', fetchImpl })

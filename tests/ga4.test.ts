@@ -133,6 +133,67 @@ describe('ga4 validation and error wrapping', () => {
     await expect(client.runReport({ ...PARAMS, limit: 250_001 })).rejects.toThrow(/limit/)
   })
 
+  it('rejects invalid offset in runReport without hitting the API', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.runReport({ ...PARAMS, offset: -1 })).rejects.toThrow(/offset/)
+    await expect(client.runReport({ ...PARAMS, offset: Number.NaN })).rejects.toThrow(/offset/)
+    await expect(client.runReport({ ...PARAMS, offset: 'abc' })).rejects.toThrow(/offset/)
+    await expect(client.runReport({ ...PARAMS, offset: '10' })).resolves.toBeDefined()
+    expect(fetchCalls).toBe(1)
+  })
+
+  it('only accepts canonical offset formats and sends them as decimal strings', async () => {
+    const bodies: Array<{ offset?: string }> = []
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    for (const bad of ['', '0x10', '1.0', ' 10 ', '+5', '10abc']) {
+      await expect(client.runReport({ ...PARAMS, offset: bad })).rejects.toThrow(
+        /"offset" must be an integer or a decimal digit string/,
+      )
+    }
+    expect(bodies).toHaveLength(0)
+
+    await client.runReport({ ...PARAMS, offset: '10' })
+    await client.runReport({ ...PARAMS, offset: 16 })
+    expect(bodies.map((body) => body.offset)).toEqual(['10', '16'])
+  })
+
+  it('preserves int64-scale digit strings without precision loss in runReport', async () => {
+    let sentOffset: string | undefined
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sentOffset = JSON.parse(String(init?.body)).offset
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await client.runReport({ ...PARAMS, offset: '9223372036854775807' })
+    expect(sentOffset).toBe('9223372036854775807')
+  })
+
+  it('rejects offsets beyond the safe integer range for pagination', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(
+      client.runReportAll({ ...PARAMS, offset: '9223372036854775807' }),
+    ).rejects.toThrow(/safe integer range/)
+    expect(fetchCalls).toBe(0)
+  })
+
   it('rejects invalid runReportAll pagination options without hitting the API', async () => {
     let fetchCalls = 0
     const fetchImpl = (async () => {
@@ -149,6 +210,18 @@ describe('ga4 validation and error wrapping', () => {
     await expect(client.runReportAll({ ...PARAMS, offset: 'not-a-number' })).rejects.toThrow(
       /offset/,
     )
+    expect(fetchCalls).toBe(0)
+  })
+
+  it('rejects over-limit explicit limit in runReportAll without hitting the API', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.runReportAll({ ...PARAMS, limit: 250_001 })).rejects.toThrow(/limit/)
     expect(fetchCalls).toBe(0)
   })
 

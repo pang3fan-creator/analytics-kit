@@ -8,6 +8,7 @@ import {
 } from '../src/auth/google.js'
 import { createGa4Client } from '../src/ga4/client.js'
 import { createGscClient } from '../src/gsc/client.js'
+import { AnalyticsKitConfigError } from '../src/config.js'
 import { AnalyticsKitError } from '../src/errors.js'
 
 function createRsaPrivateKeyPem(): string {
@@ -26,8 +27,8 @@ describe('normalizePrivateKey', () => {
     expect(normalizePrivateKey(escaped)).toBe(pem.trim())
   })
 
-  it('rejects non-PEM input', () => {
-    expect(() => normalizePrivateKey('not-a-key')).toThrow(AnalyticsKitError)
+  it('rejects non-PEM input as a config error', () => {
+    expect(() => normalizePrivateKey('not-a-key')).toThrow(AnalyticsKitConfigError)
   })
 })
 
@@ -187,6 +188,55 @@ describe('GoogleAuth', () => {
     expect((calls[0]?.init as RequestInit).signal).toBeUndefined()
   })
 
+  it('rejects invalid timeoutMs at construction', () => {
+    expect(
+      () =>
+        new GoogleAuth({
+          clientEmail: 'sa@project.iam.gserviceaccount.com',
+          privateKey: privateKeyPem,
+          scopes: ['scope-a'],
+          timeoutMs: 0.5,
+        }),
+    ).toThrow(AnalyticsKitConfigError)
+    expect(
+      () =>
+        new GoogleAuth({
+          clientEmail: 'sa@project.iam.gserviceaccount.com',
+          privateKey: privateKeyPem,
+          scopes: ['scope-a'],
+          timeoutMs: 4_294_967_296,
+        }),
+    ).toThrow(AnalyticsKitConfigError)
+  })
+
+  it('wraps unparseable PEM content as a config error with cause preserved', async () => {
+    const { fetchImpl } = createMockFetch()
+    const auth = new GoogleAuth({
+      clientEmail: 'sa@project.iam.gserviceaccount.com',
+      privateKey:
+        '-----BEGIN PRIVATE KEY-----\nZm9vYmFy\n-----END PRIVATE KEY-----\n',
+      scopes: ['scope-a'],
+      fetchImpl,
+    })
+    const error = await auth.getAccessToken().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitConfigError)
+    expect((error as AnalyticsKitConfigError).cause).toBeDefined()
+  })
+
+  it('marks a token response missing access_token as kind parse', async () => {
+    const failingFetch = (async () =>
+      new Response(JSON.stringify({ expires_in: 3600 }), { status: 200 })) as typeof fetch
+    const auth = new GoogleAuth({
+      clientEmail: 'sa@project.iam.gserviceaccount.com',
+      privateKey: privateKeyPem,
+      scopes: ['scope-a'],
+      fetchImpl: failingFetch,
+    })
+    const error = await auth.getAccessToken().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).kind).toBe('parse')
+  })
+
   it('wraps network failures during the token exchange', async () => {
     const failingFetch = (async () => {
       throw new TypeError('fetch failed')
@@ -209,7 +259,7 @@ describe('shared auth instances', () => {
     clearSharedGoogleAuth()
   })
 
-  it('isolates instances by private key fingerprint', () => {
+  it('isolates instances by private key', () => {
     const scopes = ['scope-a']
     const credentialsA = { clientEmail: 'fp-sa@project.iam.gserviceaccount.com', privateKey: 'key-one' }
     const credentialsB = { clientEmail: 'fp-sa@project.iam.gserviceaccount.com', privateKey: 'key-two' }
@@ -233,5 +283,24 @@ describe('shared auth instances', () => {
     const plain = getSharedGoogleAuth(credentials, scopes)
     const timed = getSharedGoogleAuth(credentials, scopes, { timeoutMs: 5_000 })
     expect(timed).not.toBe(plain)
+  })
+
+  it('evicts the oldest instance beyond the cache cap', () => {
+    clearSharedGoogleAuth()
+    const scopes = ['scope-a']
+    const first = getSharedGoogleAuth(
+      { clientEmail: 'cap-c0@x', privateKey: 'k0' },
+      scopes,
+    )
+    for (let i = 1; i <= 7; i++) {
+      getSharedGoogleAuth({ clientEmail: `cap-c${i}@x`, privateKey: `k${i}` }, scopes)
+    }
+    getSharedGoogleAuth({ clientEmail: 'cap-c8@x', privateKey: 'k8' }, scopes)
+
+    const firstAgain = getSharedGoogleAuth(
+      { clientEmail: 'cap-c0@x', privateKey: 'k0' },
+      scopes,
+    )
+    expect(firstAgain).not.toBe(first)
   })
 })

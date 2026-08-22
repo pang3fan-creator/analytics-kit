@@ -156,4 +156,28 @@ describe('createClarityClient', () => {
     ).rejects.toThrow(/Invalid sortBy/)
     expect(fetchCalls).toBe(0)
   })
+
+  it('rejects prototype property names as sortBy', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json([])
+    }) as typeof fetch
+    const client = createClarityClient({ apiToken: 'tok', fetchImpl })
+    await expect(
+      client.listSessions({
+        start: new Date(),
+        end: new Date(),
+        sortBy: 'toString' as never,
+      }),
+    ).rejects.toThrow(/Invalid sortBy/)
+    await expect(
+      client.listSessions({
+        start: new Date(),
+        end: new Date(),
+        sortBy: 'constructor' as never,
+      }),
+    ).rejects.toThrow(/Invalid sortBy/)
+    expect(fetchCalls).toBe(0)
+  })
 })

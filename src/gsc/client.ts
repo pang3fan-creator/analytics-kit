@@ -110,8 +110,9 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
     pagination: { maxRows?: number } = {},
   ): Promise<SearchAnalyticsResponse['rows']> {
     requireIntParam('startRow', params.startRow, 0)
+    requireIntParam('rowLimit', params.rowLimit, 1, GSC_MAX_ROW_LIMIT)
     const maxRows = requireIntParam('maxRows', pagination.maxRows, 1) ?? Number.POSITIVE_INFINITY
-    const rowLimit = Math.min(params.rowLimit ?? 10_000, GSC_MAX_ROW_LIMIT)
+    const rowLimit = params.rowLimit ?? 10_000
     const allRows: NonNullable<SearchAnalyticsResponse['rows']> = []
     let startRow = params.startRow ?? 0
 

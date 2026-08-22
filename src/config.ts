@@ -1,8 +1,8 @@
 export type EnvLike = Record<string, string | undefined>
 
 export class AnalyticsKitConfigError extends Error {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, { cause: options?.cause })
     this.name = 'AnalyticsKitConfigError'
   }
 }
@@ -20,7 +20,7 @@ export function createConfigGetter(
   const source = env ?? globalEnv()
   return (key) => {
     const override = overrides[key]
-    if (override !== undefined && override !== '') return override
+    if (override !== undefined) return override
     return source[key]
   }
 }
@@ -35,10 +35,14 @@ export function requireConfig(getter: ConfigGetter, key: string): string {
   return value
 }
 
+const MAX_TIMEOUT_MS = 2_147_483_647
+
 export function validateTimeoutMs(timeoutMs: number | undefined): void {
   if (timeoutMs === undefined) return
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new AnalyticsKitConfigError(`timeoutMs must be a positive number, got ${timeoutMs}`)
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new AnalyticsKitConfigError(
+      `timeoutMs must be a positive integer <= ${MAX_TIMEOUT_MS}, got ${String(timeoutMs)}`,
+    )
   }
 }
 
