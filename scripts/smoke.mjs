@@ -1,0 +1,129 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const DIST_URL = new URL('../dist/index.mjs', import.meta.url)
+let kit
+try {
+  kit = await import(DIST_URL.href)
+} catch {
+  console.error('dist/index.mjs 不存在，请先运行 pnpm build')
+  process.exit(1)
+}
+
+const {
+  createGscClient,
+  createGa4Client,
+  createClarityClient,
+  createKdClient,
+  AnalyticsKitError,
+  AnalyticsKitConfigError,
+} = kit
+
+function loadEnv() {
+  const out = {}
+  let raw
+  try {
+    raw = readFileSync(fileURLToPath(new URL('../.env', import.meta.url)), 'utf8')
+  } catch {
+    console.error('.env 不存在，请在仓库根目录创建（参考 .env.example）')
+    process.exit(1)
+  }
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    if (eq === -1) continue
+    let value = trimmed.slice(eq + 1).trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    out[trimmed.slice(0, eq).trim()] = value.replaceAll('\\n', '\n')
+  }
+  return out
+}
+
+const env = loadEnv()
+const TIMEOUT_MS = 30_000
+
+function describeError(error) {
+  if (error instanceof AnalyticsKitConfigError) return `配置错误：${error.message}`
+  if (error instanceof AnalyticsKitError) {
+    const hints = {
+      401: '凭据无效（token 过期/错误）',
+      403: '授权缺失：检查服务账号是否已加进对应平台，或日额度已用完',
+      404: '资源不存在：核对 siteUrl / propertyId',
+      429: '触发限速或日额度用尽',
+    }
+    const hint =
+      error.status !== undefined ? hints[error.status] ?? '' : error.kind === 'timeout' ? '请求超时' : ''
+    return `${error.message}${hint ? `\n    ↳ ${hint}` : ''}`
+  }
+  return error?.message ?? String(error)
+}
+
+const results = []
+
+async function runCase(name, fn) {
+  process.stdout.write(`[${name}] 测试中...`)
+  try {
+    const detail = await fn()
+    results.push({ name, ok: true, detail })
+    console.log(` ✓ ${detail}`)
+  } catch (error) {
+    results.push({ name, ok: false, detail: describeError(error) })
+    console.log(` ✗`)
+    console.log(`    ${describeError(error)}`)
+  }
+}
+
+await runCase('KD 关键词难度', async () => {
+  const kd = createKdClient({ env, timeoutMs: TIMEOUT_MS })
+  const result = await kd.estimateKeywordDifficulty({ keyword: 'ai photo editor', gl: 'us' })
+  if (typeof result.score !== 'number' || !Array.isArray(result.details)) {
+    throw new Error('响应结构不符合预期')
+  }
+  return `score=${result.score} level=${result.level} type=${result.keywordType} 明细 ${result.details.length} 行`
+})
+
+await runCase('Clarity 实时洞察', async () => {
+  const clarity = createClarityClient({ env, timeoutMs: TIMEOUT_MS })
+  const insights = await clarity.getLiveInsights({ numOfDays: 1 })
+  const total = insights.reduce((sum, m) => sum + m.rows.length, 0)
+  return `${insights.length} 个指标组 / 共 ${total} 行数据`
+})
+
+await runCase('GSC 搜索表现', async () => {
+  const gsc = createGscClient({ env, timeoutMs: TIMEOUT_MS })
+  const end = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10)
+  const start = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10)
+  const response = await gsc.searchAnalytics({
+    startDate: start,
+    endDate: end,
+    dimensions: ['date'],
+    rowLimit: 10,
+  })
+  const rows = response.rows ?? []
+  return `${rows.length} 行${rows.length === 0 ? '（站点近几日无搜索数据，接口连通即视为通过）' : ''}`
+})
+
+await runCase('GA4 报表', async () => {
+  const ga4 = createGa4Client({ env, timeoutMs: TIMEOUT_MS })
+  const report = await ga4.runReport({
+    dateRanges: [{ startDate: '7daysAgo', endDate: 'today' }],
+    dimensions: [{ name: 'country' }],
+    metrics: [{ name: 'sessions' }],
+    limit: 5,
+  })
+  return `rowCount=${report.rowCount ?? 0}，返回 ${(report.rows ?? []).length} 行`
+})
+
+console.log('\n===== 冒烟测试汇总 =====')
+for (const r of results) {
+  console.log(`${r.ok ? '✓' : '✗'} ${r.name}: ${r.detail}`)
+}
+const failed = results.filter((r) => !r.ok).length
+console.log(`\n${results.length - failed}/${results.length} 通过`)
+process.exit(failed > 0 ? 1 : 0)
