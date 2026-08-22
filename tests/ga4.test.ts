@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createGa4Client, toRowObjects, validatePropertyId } from '../src/ga4/client.js'
 import { AnalyticsKitConfigError } from '../src/config.js'
+import { AnalyticsKitError } from '../src/errors.js'
 
 const ENV = {
   GA4_PROPERTY_ID: '424218561',
@@ -115,5 +116,50 @@ describe('createGa4Client', () => {
       device: 'mobile',
       sessions: '42',
     })
+  })
+})
+
+describe('ga4 validation and error wrapping', () => {
+  const PARAMS = {
+    dateRanges: [{ startDate: '2026-07-01', endDate: '2026-07-31' }],
+    metrics: [{ name: 'sessions' }],
+  }
+
+  it('rejects non-finite or out-of-range limit', async () => {
+    const client = createGa4Client({ env: ENV, auth: stubAuth })
+    await expect(client.runReport({ ...PARAMS, limit: Number.NaN })).rejects.toThrow(
+      /"limit" must be an integer/,
+    )
+    await expect(client.runReport({ ...PARAMS, limit: 250_001 })).rejects.toThrow(/limit/)
+  })
+
+  it('rejects invalid runReportAll pagination options without hitting the API', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.runReportAll(PARAMS, { pageSize: Number.NaN })).rejects.toThrow(
+      /pageSize/,
+    )
+    await expect(client.runReportAll(PARAMS, { maxRows: 0 })).rejects.toThrow(/maxRows/)
+    await expect(client.runReportAll({ ...PARAMS, offset: -3 })).rejects.toThrow(/offset/)
+    await expect(client.runReportAll({ ...PARAMS, offset: 'not-a-number' })).rejects.toThrow(
+      /offset/,
+    )
+    expect(fetchCalls).toBe(0)
+  })
+
+  it('wraps network failures with kind network', async () => {
+    const fetchImpl = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl })
+    const error = await client.runReport(PARAMS).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).platform).toBe('ga4')
+    expect((error as AnalyticsKitError).kind).toBe('network')
   })
 })

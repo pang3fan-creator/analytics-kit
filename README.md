@@ -12,9 +12,11 @@
 ## 安装
 
 ```bash
-pnpm add file:../analytics-kit
-# 或发布后 / 推送到 Git 后：
-# pnpm add git+ssh://git@github.com/you/analytics-kit.git
+# 发布后（推荐）
+pnpm add @pang3fan/analytics-kit
+
+# 发布前的私有引用方式：
+pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 ```
 
 ## 前置配置（一次性）
@@ -52,7 +54,7 @@ pnpm add file:../analytics-kit
 ### Google Search Console
 
 ```ts
-import { createGscClient } from 'analytics-kit'
+import { createGscClient } from '@pang3fan/analytics-kit'
 
 const gsc = createGscClient() // 自动读环境变量
 
@@ -76,7 +78,7 @@ const allRows = await gsc.searchAnalyticsAll({
 ### Google Analytics 4
 
 ```ts
-import { createGa4Client, toRowObjects } from 'analytics-kit'
+import { createGa4Client, toRowObjects } from '@pang3fan/analytics-kit'
 
 const ga4 = createGa4Client()
 
@@ -109,7 +111,7 @@ const gsc = createGscClient({ timeoutMs: 30_000 })
 ### Microsoft Clarity
 
 ```ts
-import { createClarityClient } from 'analytics-kit'
+import { createClarityClient } from '@pang3fan/analytics-kit'
 
 const clarity = createClarityClient()
 
@@ -157,7 +159,7 @@ const sessions = await clarity.listSessions({
 ### 关键词难度（哥飞版）
 
 ```ts
-import { createKdClient } from 'analytics-kit'
+import { createKdClient } from '@pang3fan/analytics-kit'
 
 const kd = createKdClient()
 
@@ -202,21 +204,25 @@ export default {
 
 ## 错误处理
 
-所有 HTTP 失败抛出统一的 `AnalyticsKitError`：
+所有失败都抛出统一的 `AnalyticsKitError`——HTTP 错误、网络失败、超时、外部中断和响应解析失败都不会漏网，调用方只需 `instanceof` 一种判断：
 
 ```ts
-import { AnalyticsKitError } from 'analytics-kit'
+import { AnalyticsKitError } from '@pang3fan/analytics-kit'
 
 try {
   await gsc.searchAnalytics({ ... })
 } catch (error) {
   if (error instanceof AnalyticsKitError) {
     error.platform  // 'gsc' | 'ga4' | 'clarity' | 'kd' | 'google-auth'
-    error.status    // HTTP 状态码
-    error.body      // 服务端错误体
+    error.kind      // 'http' | 'network' | 'timeout' | 'abort' | 'parse'
+    error.status    // HTTP 状态码（仅 kind === 'http' 时存在）
+    error.body      // 服务端错误体（仅 HTTP 错误）
+    error.cause     // 原始错误（仅非 HTTP 错误）
   }
 }
 ```
+
+已知边界：本库不做自动重试/退避（由调用方决定策略）、不对响应做运行时 schema 校验（类型安全覆盖输入与文档化契约）；配置类问题抛 `AnalyticsKitConfigError`。
 
 ## 平台限制速查
 
@@ -234,9 +240,9 @@ Clarity 官方 API 只覆盖近 72 小时且每天仅 10 次调用——若需�
 ## 开发
 
 ```bash
-pnpm test        # vitest 单测
+pnpm test        # vitest 单测（全部 mock fetch，不发真实网络请求）
 pnpm typecheck   # tsc --noEmit
 pnpm build       # tsdown 构建 dist/
 ```
 
-测试通过注入 mock fetch 实现，不发真实网络请求。接入真实凭据的冒烟验证建议在各业务项目中进行。
+发布：`npm publish`（需先登录 npm 账号 `pang3fan`；`prepublishOnly` 钩子会自动跑 typecheck + test + build）。接入真实凭据的冒烟验证建议在各业务项目中进行。

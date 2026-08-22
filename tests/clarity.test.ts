@@ -137,6 +137,23 @@ describe('createClarityClient', () => {
         end: new Date(),
         count: 251,
       }),
-    ).rejects.toThrow(/count must be between/)
+    ).rejects.toThrow(/"count" must be an integer between 1 and 250/)
+  })
+
+  it('rejects unknown sortBy values without hitting the API', async () => {
+    let fetchCalls = 0
+    const fetchImpl = (async () => {
+      fetchCalls += 1
+      return Response.json([])
+    }) as typeof fetch
+    const client = createClarityClient({ apiToken: 'tok', fetchImpl })
+    await expect(
+      client.listSessions({
+        start: new Date('2026-08-20T00:00:00Z'),
+        end: new Date('2026-08-21T00:00:00Z'),
+        sortBy: 'Bogus' as never,
+      }),
+    ).rejects.toThrow(/Invalid sortBy/)
+    expect(fetchCalls).toBe(0)
   })
 })

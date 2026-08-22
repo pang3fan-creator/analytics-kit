@@ -1,5 +1,11 @@
-import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
-import { throwApiError } from '../errors.js'
+import {
+  AnalyticsKitConfigError,
+  createConfigGetter,
+  createTimeoutSignal,
+  requireIntParam,
+  validateTimeoutMs,
+} from '../config.js'
+import { throwApiError, wrapRequestError } from '../errors.js'
 import {
   CLARITY_SORT_ENUM,
   type ClarityDimension,
@@ -41,7 +47,9 @@ export interface ClarityClient {
 export function createClarityClient(
   options: CreateClarityClientOptions = {},
 ): ClarityClient {
-  const apiToken = options.apiToken ?? options.env?.CLARITY_API_TOKEN
+  const apiToken = createConfigGetter(options.env, {
+    CLARITY_API_TOKEN: options.apiToken,
+  })('CLARITY_API_TOKEN')
   if (!apiToken) {
     throw new AnalyticsKitConfigError(
       'Missing required configuration "CLARITY_API_TOKEN". Generate one in Clarity project Settings > Data Export, then pass it explicitly or set the environment variable.',
@@ -77,13 +85,22 @@ export function createClarityClient(
       search.set(`dimension${index + 1}`, dimension)
     })
 
-    const response = await fetchImpl(`${EXPORT_API_BASE}/project-live-insights?${search}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${apiToken}` },
-      signal: createTimeoutSignal(options.timeoutMs),
-    })
+    let response: Response
+    try {
+      response = await fetchImpl(`${EXPORT_API_BASE}/project-live-insights?${search}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiToken}` },
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('clarity', `${EXPORT_API_BASE}/project-live-insights`, error)
+    }
     if (!response.ok) await throwApiError('clarity', response)
-    return (await response.json()) as RawMetricGroup[]
+    try {
+      return (await response.json()) as RawMetricGroup[]
+    } catch (error) {
+      throw wrapRequestError('clarity', `${EXPORT_API_BASE}/project-live-insights`, error, 'parse')
+    }
   }
 
   async function getLiveInsights(
@@ -94,29 +111,40 @@ export function createClarityClient(
   }
 
   async function listSessions(params: ListSessionsParams): Promise<unknown> {
-    const count = params.count ?? 100
-    if (count < 1 || count > 250) {
-      throw new AnalyticsKitConfigError('count must be between 1 and 250')
-    }
+    const count = requireIntParam('count', params.count, 1, 250) ?? 100
     const sortBy = params.sortBy ?? 'SessionStart_DESC'
+    if (!(sortBy in CLARITY_SORT_ENUM)) {
+      throw new AnalyticsKitConfigError(
+        `Invalid sortBy "${String(sortBy)}". Valid options: ${Object.keys(CLARITY_SORT_ENUM).join(', ')}`,
+      )
+    }
     const start = toIso(params.start)
     const end = toIso(params.end)
     const filters = { date: { start, end }, ...params.filters }
 
-    const response = await fetchImpl(MCP_RECORDINGS_URL, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        sortBy: CLARITY_SORT_ENUM[sortBy],
-        start,
-        end,
-        filters,
-        count,
-      }),
-      signal: createTimeoutSignal(options.timeoutMs),
-    })
+    let response: Response
+    try {
+      response = await fetchImpl(MCP_RECORDINGS_URL, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          sortBy: CLARITY_SORT_ENUM[sortBy],
+          start,
+          end,
+          filters,
+          count,
+        }),
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('clarity', MCP_RECORDINGS_URL, error)
+    }
     if (!response.ok) await throwApiError('clarity', response)
-    return await response.json()
+    try {
+      return await response.json()
+    } catch (error) {
+      throw wrapRequestError('clarity', MCP_RECORDINGS_URL, error, 'parse')
+    }
   }
 
   return { getLiveInsights, getRawLiveInsights, listSessions }

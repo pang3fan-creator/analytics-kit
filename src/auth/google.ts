@@ -1,5 +1,6 @@
 import { importPKCS8, SignJWT } from 'jose'
-import { AnalyticsKitError } from '../errors.js'
+import { createTimeoutSignal } from '../config.js'
+import { AnalyticsKitError, wrapRequestError } from '../errors.js'
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
@@ -24,6 +25,7 @@ export interface GoogleAuthOptions extends GoogleCredentials {
   scopes?: readonly string[]
   fetchImpl?: typeof fetch
   now?: () => number
+  timeoutMs?: number
 }
 
 interface CachedToken {
@@ -39,6 +41,7 @@ export class GoogleAuth {
   private readonly scopes: readonly string[]
   private readonly fetchImpl: typeof fetch
   private readonly now: () => number
+  private readonly timeoutMs?: number
   private cached: CachedToken | null = null
   private pending: Promise<string> | null = null
   private normalizedKey: string | null = null
@@ -49,6 +52,7 @@ export class GoogleAuth {
     this.scopes = options.scopes ?? [GSC_READONLY_SCOPE, GA4_READONLY_SCOPE]
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? Date.now
+    this.timeoutMs = options.timeoutMs
   }
 
   async getAccessToken(): Promise<string> {
@@ -76,14 +80,20 @@ export class GoogleAuth {
 
   private async requestToken(): Promise<string> {
     const jwt = await this.signJwt()
-    const response = await this.fetchImpl(GOOGLE_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: jwt,
-      }),
-    })
+    let response: Response
+    try {
+      response = await this.fetchImpl(GOOGLE_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion: jwt,
+        }),
+        signal: createTimeoutSignal(this.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('google-auth', GOOGLE_TOKEN_URL, error)
+    }
 
     if (!response.ok) {
       let body: unknown
@@ -98,9 +108,11 @@ export class GoogleAuth {
       )
     }
 
-    const data = (await response.json()) as {
-      access_token?: unknown
-      expires_in?: unknown
+    let data: { access_token?: unknown; expires_in?: unknown }
+    try {
+      data = (await response.json()) as { access_token?: unknown; expires_in?: unknown }
+    } catch (error) {
+      throw wrapRequestError('google-auth', GOOGLE_TOKEN_URL, error, 'parse')
     }
     if (typeof data.access_token !== 'string' || !data.access_token) {
       throw new AnalyticsKitError('Google token exchange returned no access_token', {
@@ -147,9 +159,15 @@ function functionId(fn: object): string {
   return String(id)
 }
 
+function privateKeyFingerprint(privateKey: string): string {
+  const normalized = privateKey.trim()
+  return `${normalized.length}:${normalized.slice(-32)}`
+}
+
 export interface SharedGoogleAuthOptions {
   fetchImpl?: typeof fetch
   now?: () => number
+  timeoutMs?: number
 }
 
 export function getSharedGoogleAuth(
@@ -157,19 +175,25 @@ export function getSharedGoogleAuth(
   scopes: readonly string[],
   options: SharedGoogleAuthOptions = {},
 ): GoogleAuth {
-  const { fetchImpl, now } = options
+  const { fetchImpl, now, timeoutMs } = options
   const cacheKey = [
     credentials.clientEmail,
+    privateKeyFingerprint(credentials.privateKey),
     [...scopes].sort().join(' '),
     fetchImpl ? `fetch:${functionId(fetchImpl)}` : 'default',
     now ? `now:${functionId(now)}` : 'default',
+    `timeout:${timeoutMs ?? 'default'}`,
   ].join('::')
   let instance = sharedAuthInstances.get(cacheKey)
   if (!instance) {
-    instance = new GoogleAuth({ ...credentials, scopes, fetchImpl, now })
+    instance = new GoogleAuth({ ...credentials, scopes, fetchImpl, now, timeoutMs })
     sharedAuthInstances.set(cacheKey, instance)
   }
   return instance
+}
+
+export function clearSharedGoogleAuth(): void {
+  sharedAuthInstances.clear()
 }
 
 export function normalizePrivateKey(privateKey: string): string {

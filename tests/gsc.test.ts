@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createGscClient, validateSiteUrl } from '../src/gsc/client.js'
 import { AnalyticsKitConfigError } from '../src/config.js'
 import { AnalyticsKitError } from '../src/errors.js'
@@ -24,12 +24,49 @@ describe('validateSiteUrl', () => {
   it('accepts URL-prefix and domain properties', () => {
     expect(validateSiteUrl('https://example.com/')).toBe('https://example.com/')
     expect(validateSiteUrl('http://example.com/')).toBe('http://example.com/')
+    expect(validateSiteUrl('https://example.com/blog/')).toBe('https://example.com/blog/')
+    expect(validateSiteUrl('https://example.com/docs/v2/')).toBe('https://example.com/docs/v2/')
     expect(validateSiteUrl('sc-domain:example.com')).toBe('sc-domain:example.com')
   })
 
   it('rejects malformed site URLs', () => {
     expect(() => validateSiteUrl('https://example.com')).toThrow(AnalyticsKitConfigError)
+    expect(() => validateSiteUrl('https://example.com/blog')).toThrow(AnalyticsKitConfigError)
     expect(() => validateSiteUrl('example.com/')).toThrow(AnalyticsKitConfigError)
+    expect(() => validateSiteUrl('https://example.com//')).toThrow(AnalyticsKitConfigError)
+  })
+})
+
+describe('process.env fallback', () => {
+  const KEYS = ['GSC_SITE_URL', 'GOOGLE_SERVICE_ACCOUNT_EMAIL', 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY']
+  const savedEnv: Record<string, string | undefined> = {}
+
+  beforeEach(() => {
+    for (const key of KEYS) savedEnv[key] = process.env[key]
+    process.env.GSC_SITE_URL = 'https://from-env.com/'
+    process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL = 'env@project.iam.gserviceaccount.com'
+    process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY = 'env-key'
+  })
+
+  afterEach(() => {
+    for (const key of KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedEnv[key]
+    }
+  })
+
+  it('reads from process.env when no options are given', () => {
+    const client = createGscClient()
+    expect(client.siteUrl).toBe('https://from-env.com/')
+  })
+
+  it('prefers explicit options over process.env', () => {
+    const client = createGscClient({ siteUrl: 'https://explicit.com/' })
+    expect(client.siteUrl).toBe('https://explicit.com/')
+  })
+
+  it('ignores process.env when an explicit empty env record is given', () => {
+    expect(() => createGscClient({ env: {} })).toThrow(/GSC_SITE_URL/)
   })
 })
 
@@ -50,6 +87,105 @@ describe('timeoutMs', () => {
 
   it('rejects non-positive values', () => {
     expect(() => createGscClient({ env: ENV, timeoutMs: 0 })).toThrow(AnalyticsKitConfigError)
+  })
+})
+
+describe('transport error wrapping', () => {
+  function namedError(name: string): Error {
+    const error = new Error('mock failure')
+    error.name = name
+    return error
+  }
+
+  async function expectKind(kind: string, failingFetch: typeof fetch) {
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl: failingFetch })
+    const error = await client
+      .searchAnalytics({ startDate: '2026-08-01', endDate: '2026-08-02' })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).kind).toBe(kind)
+    return error as AnalyticsKitError
+  }
+
+  it('wraps network failures', async () => {
+    const error = await expectKind(
+      'network',
+      (async () => {
+        throw new TypeError('fetch failed')
+      }) as typeof fetch,
+    )
+    expect(error.cause).toBeInstanceOf(TypeError)
+    expect(error.url).toContain('searchAnalytics/query')
+  })
+
+  it('classifies timeout errors', async () => {
+    await expectKind('timeout', (async () => {
+      throw namedError('TimeoutError')
+    }) as typeof fetch)
+  })
+
+  it('classifies external aborts', async () => {
+    await expectKind('abort', (async () => {
+      throw namedError('AbortError')
+    }) as typeof fetch)
+  })
+
+  it('wraps malformed JSON responses as parse failures', async () => {
+    await expectKind('parse', (async () => new Response('<html>oops</html>')) as typeof fetch)
+  })
+})
+
+describe('pagination validation', () => {
+  it('rejects invalid rowLimit in searchAnalytics', async () => {
+    const client = createGscClient({ env: ENV, auth: stubAuth })
+    await expect(
+      client.searchAnalytics({
+        startDate: '2026-08-01',
+        endDate: '2026-08-02',
+        rowLimit: Number.NaN,
+      }),
+    ).rejects.toThrow(/rowLimit/)
+    await expect(
+      client.searchAnalytics({
+        startDate: '2026-08-01',
+        endDate: '2026-08-02',
+        rowLimit: 25_001,
+      }),
+    ).rejects.toThrow(/rowLimit/)
+  })
+
+  it('rejects invalid startRow in searchAnalytics', async () => {
+    const client = createGscClient({ env: ENV, auth: stubAuth })
+    await expect(
+      client.searchAnalytics({
+        startDate: '2026-08-01',
+        endDate: '2026-08-02',
+        startRow: -1,
+      }),
+    ).rejects.toThrow(/startRow/)
+  })
+
+  it('rejects invalid maxRows and startRow in searchAnalyticsAll', async () => {
+    const client = createGscClient({
+      env: ENV,
+      auth: stubAuth,
+      fetchImpl: (async () => Response.json({ rows: [] })) as typeof fetch,
+    })
+    await expect(
+      client.searchAnalyticsAll(
+        { startDate: '2026-08-01', endDate: '2026-08-02' },
+        { maxRows: Number.NaN },
+      ),
+    ).rejects.toThrow(/maxRows/)
+    await expect(
+      client.searchAnalyticsAll(
+        { startDate: '2026-08-01', endDate: '2026-08-02' },
+        { maxRows: -1 },
+      ),
+    ).rejects.toThrow(/maxRows/)
+    await expect(
+      client.searchAnalyticsAll({ startDate: '2026-08-01', endDate: '2026-08-02', startRow: -5 }),
+    ).rejects.toThrow(/startRow/)
   })
 })
 

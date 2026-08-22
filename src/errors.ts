@@ -1,13 +1,17 @@
+export type AnalyticsKitErrorKind = 'http' | 'network' | 'timeout' | 'abort' | 'parse'
+
 export interface AnalyticsKitErrorOptions {
   platform: 'gsc' | 'ga4' | 'clarity' | 'google-auth' | 'kd'
   status?: number
   body?: unknown
   url?: string
   cause?: unknown
+  kind?: AnalyticsKitErrorKind
 }
 
 export class AnalyticsKitError extends Error {
   readonly platform: AnalyticsKitErrorOptions['platform']
+  readonly kind: AnalyticsKitErrorKind
   readonly status?: number
   readonly body?: unknown
   readonly url?: string
@@ -16,10 +20,47 @@ export class AnalyticsKitError extends Error {
     super(message, { cause: options.cause })
     this.name = 'AnalyticsKitError'
     this.platform = options.platform
+    this.kind = options.kind ?? 'http'
     this.status = options.status
     this.body = options.body
     this.url = options.url
   }
+}
+
+export function wrapRequestError(
+  platform: AnalyticsKitErrorOptions['platform'],
+  url: string,
+  error: unknown,
+  phase: 'network' | 'parse' = 'network',
+): AnalyticsKitError {
+  if (error instanceof AnalyticsKitError) return error
+  const name =
+    typeof error === 'object' && error !== null && 'name' in error
+      ? String((error as { name?: unknown }).name)
+      : ''
+  const kind: AnalyticsKitErrorKind =
+    phase === 'parse'
+      ? 'parse'
+      : name === 'TimeoutError'
+        ? 'timeout'
+        : name === 'AbortError'
+          ? 'abort'
+          : 'network'
+  const detail =
+    kind === 'timeout'
+      ? 'request timed out'
+      : kind === 'abort'
+        ? 'request aborted'
+        : kind === 'parse'
+          ? 'failed to parse response JSON'
+          : 'network request failed'
+  const reason = error instanceof Error && error.message ? `: ${error.message}` : ''
+  return new AnalyticsKitError(`${platform} ${detail}${reason}`, {
+    platform,
+    url,
+    cause: error,
+    kind,
+  })
 }
 
 export async function throwApiError(

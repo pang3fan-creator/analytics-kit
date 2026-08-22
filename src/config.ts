@@ -42,6 +42,22 @@ export function validateTimeoutMs(timeoutMs: number | undefined): void {
   }
 }
 
+export function requireIntParam(
+  name: string,
+  value: number | undefined,
+  min: number,
+  max?: number,
+): number | undefined {
+  if (value === undefined) return undefined
+  if (!Number.isInteger(value) || value < min || (max !== undefined && value > max)) {
+    const range = max !== undefined ? ` between ${min} and ${max}` : ` >= ${min}`
+    throw new AnalyticsKitConfigError(
+      `"${name}" must be an integer${range}, got ${String(value)}`,
+    )
+  }
+  return value
+}
+
 export function createTimeoutSignal(timeoutMs: number | undefined): AbortSignal | undefined {
   return timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
 }

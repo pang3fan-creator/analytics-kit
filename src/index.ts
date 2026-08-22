@@ -1,6 +1,10 @@
-export { AnalyticsKitError, type AnalyticsKitErrorOptions } from './errors.js'
-export { AnalyticsKitConfigError, type EnvLike } from './config.js'
+export { AnalyticsKitError, type AnalyticsKitErrorKind, type AnalyticsKitErrorOptions } from './errors.js'
 export {
+  AnalyticsKitConfigError,
+  type EnvLike,
+} from './config.js'
+export {
+  clearSharedGoogleAuth,
   GA4_READONLY_SCOPE,
   GSC_READONLY_SCOPE,
   GOOGLE_READONLY_SCOPES,
@@ -9,6 +13,7 @@ export {
   normalizePrivateKey,
   type GoogleAuthOptions,
   type GoogleCredentials,
+  type SharedGoogleAuthOptions,
   type GoogleTokenProvider,
 } from './auth/google.js'
 export {

@@ -1,6 +1,11 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { GoogleAuth, normalizePrivateKey } from '../src/auth/google.js'
+import {
+  clearSharedGoogleAuth,
+  getSharedGoogleAuth,
+  GoogleAuth,
+  normalizePrivateKey,
+} from '../src/auth/google.js'
 import { createGa4Client } from '../src/ga4/client.js'
 import { createGscClient } from '../src/gsc/client.js'
 import { AnalyticsKitError } from '../src/errors.js'
@@ -155,5 +160,78 @@ describe('GoogleAuth', () => {
     })
 
     expect(tokenCalls).toBe(1)
+  })
+
+  it('applies timeoutMs to the token exchange request', async () => {
+    const { fetchImpl, calls } = createMockFetch()
+    const auth = new GoogleAuth({
+      clientEmail: 'sa@project.iam.gserviceaccount.com',
+      privateKey: privateKeyPem,
+      scopes: ['scope-a'],
+      fetchImpl,
+      timeoutMs: 8_000,
+    })
+    await auth.getAccessToken()
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('omits the token exchange signal when timeoutMs is not set', async () => {
+    const { fetchImpl, calls } = createMockFetch()
+    const auth = new GoogleAuth({
+      clientEmail: 'sa@project.iam.gserviceaccount.com',
+      privateKey: privateKeyPem,
+      scopes: ['scope-a'],
+      fetchImpl,
+    })
+    await auth.getAccessToken()
+    expect((calls[0]?.init as RequestInit).signal).toBeUndefined()
+  })
+
+  it('wraps network failures during the token exchange', async () => {
+    const failingFetch = (async () => {
+      throw new TypeError('fetch failed')
+    }) as typeof fetch
+    const auth = new GoogleAuth({
+      clientEmail: 'sa@project.iam.gserviceaccount.com',
+      privateKey: privateKeyPem,
+      scopes: ['scope-a'],
+      fetchImpl: failingFetch,
+    })
+    const error = await auth.getAccessToken().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).platform).toBe('google-auth')
+    expect((error as AnalyticsKitError).kind).toBe('network')
+  })
+})
+
+describe('shared auth instances', () => {
+  afterEach(() => {
+    clearSharedGoogleAuth()
+  })
+
+  it('isolates instances by private key fingerprint', () => {
+    const scopes = ['scope-a']
+    const credentialsA = { clientEmail: 'fp-sa@project.iam.gserviceaccount.com', privateKey: 'key-one' }
+    const credentialsB = { clientEmail: 'fp-sa@project.iam.gserviceaccount.com', privateKey: 'key-two' }
+
+    const a = getSharedGoogleAuth(credentialsA, scopes)
+    const b = getSharedGoogleAuth(credentialsB, scopes)
+    expect(b).not.toBe(a)
+
+    const a2 = getSharedGoogleAuth(credentialsA, scopes)
+    expect(a2).toBe(a)
+
+    clearSharedGoogleAuth()
+    const a3 = getSharedGoogleAuth(credentialsA, scopes)
+    expect(a3).not.toBe(a)
+  })
+
+  it('isolates instances by timeoutMs', () => {
+    clearSharedGoogleAuth()
+    const credentials = { clientEmail: 'to-sa@project.iam.gserviceaccount.com', privateKey: 'key' }
+    const scopes = ['scope-a']
+    const plain = getSharedGoogleAuth(credentials, scopes)
+    const timed = getSharedGoogleAuth(credentials, scopes, { timeoutMs: 5_000 })
+    expect(timed).not.toBe(plain)
   })
 })

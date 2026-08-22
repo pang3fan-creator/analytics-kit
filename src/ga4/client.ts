@@ -3,8 +3,15 @@ import {
   getSharedGoogleAuth,
   type GoogleTokenProvider,
 } from '../auth/google.js'
-import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
-import { throwApiError } from '../errors.js'
+import {
+  AnalyticsKitConfigError,
+  createConfigGetter,
+  createTimeoutSignal,
+  requireConfig,
+  requireIntParam,
+  validateTimeoutMs,
+} from '../config.js'
+import { throwApiError, wrapRequestError } from '../errors.js'
 import {
   GA4_MAX_ROW_LIMIT,
   type ReportRowObject,
@@ -36,29 +43,22 @@ export interface Ga4Client {
 }
 
 export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client {
-  const getter = (key: string) => {
-    switch (key) {
-      case 'GA4_PROPERTY_ID':
-        return options.propertyId ?? options.env?.[key]
-      case 'GOOGLE_SERVICE_ACCOUNT_EMAIL':
-        return options.clientEmail ?? options.env?.[key]
-      case 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY':
-        return options.privateKey ?? options.env?.[key]
-      default:
-        return options.env?.[key]
-    }
-  }
+  const getter = createConfigGetter(options.env, {
+    GA4_PROPERTY_ID: options.propertyId,
+    GOOGLE_SERVICE_ACCOUNT_EMAIL: options.clientEmail,
+    GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: options.privateKey,
+  })
 
-  const propertyId = validatePropertyId(requireValue(getter('GA4_PROPERTY_ID'), 'GA4_PROPERTY_ID'))
+  const propertyId = validatePropertyId(requireConfig(getter, 'GA4_PROPERTY_ID'))
   const auth =
     options.auth ??
     getSharedGoogleAuth(
       {
-        clientEmail: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_EMAIL'), 'GOOGLE_SERVICE_ACCOUNT_EMAIL'),
-        privateKey: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'), 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'),
+        clientEmail: requireConfig(getter, 'GOOGLE_SERVICE_ACCOUNT_EMAIL'),
+        privateKey: requireConfig(getter, 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'),
       },
       GOOGLE_READONLY_SCOPES,
-      { fetchImpl: options.fetchImpl },
+      { fetchImpl: options.fetchImpl, timeoutMs: options.timeoutMs },
     )
   const fetchImpl = options.fetchImpl ?? fetch
   validateTimeoutMs(options.timeoutMs)
@@ -70,46 +70,57 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
     if (!params.metrics?.length) {
       throw new AnalyticsKitConfigError('metrics is required')
     }
-    const limit = params.limit ?? 10_000
-    if (limit < 1 || limit > GA4_MAX_ROW_LIMIT) {
-      throw new AnalyticsKitConfigError(`limit must be between 1 and ${GA4_MAX_ROW_LIMIT}`)
-    }
+    const limit =
+      requireIntParam('limit', params.limit, 1, GA4_MAX_ROW_LIMIT) ?? 10_000
 
     const url = `${API_BASE}/${propertyId}:runReport`
     const token = await auth.getAccessToken()
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        dateRanges: params.dateRanges,
-        dimensions: params.dimensions,
-        metrics: params.metrics,
-        dimensionFilter: params.dimensionFilter,
-        metricFilter: params.metricFilter,
-        orderBys: params.orderBys,
-        limit,
-        offset: params.offset !== undefined ? String(params.offset) : undefined,
-        keepEmptyRows: params.keepEmptyRows,
-        returnPropertyQuota: params.returnPropertyQuota,
-      }),
-      signal: createTimeoutSignal(options.timeoutMs),
-    })
+    let response: Response
+    try {
+      response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          dateRanges: params.dateRanges,
+          dimensions: params.dimensions,
+          metrics: params.metrics,
+          dimensionFilter: params.dimensionFilter,
+          metricFilter: params.metricFilter,
+          orderBys: params.orderBys,
+          limit,
+          offset: params.offset !== undefined ? String(params.offset) : undefined,
+          keepEmptyRows: params.keepEmptyRows,
+          returnPropertyQuota: params.returnPropertyQuota,
+        }),
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('ga4', url, error)
+    }
 
     if (!response.ok) await throwApiError('ga4', response)
-    return (await response.json()) as RunReportResponse
+    try {
+      return (await response.json()) as RunReportResponse
+    } catch (error) {
+      throw wrapRequestError('ga4', url, error, 'parse')
+    }
   }
 
   async function runReportAll(
     params: RunReportParams,
     pagination: { maxRows?: number; pageSize?: number } = {},
   ): Promise<RunReportResponse['rows']> {
-    const pageSize = Math.min(pagination.pageSize ?? params.limit ?? 10_000, GA4_MAX_ROW_LIMIT)
-    const maxRows = pagination.maxRows ?? Number.POSITIVE_INFINITY
+    requireIntParam('pageSize', pagination.pageSize, 1, GA4_MAX_ROW_LIMIT)
+    const maxRows = requireIntParam('maxRows', pagination.maxRows, 1) ?? Number.POSITIVE_INFINITY
+    const pageSize =
+      Math.min(pagination.pageSize ?? params.limit ?? 10_000, GA4_MAX_ROW_LIMIT)
     const allRows: NonNullable<RunReportResponse['rows']> = []
-    let offset = typeof params.offset === 'string' ? Number(params.offset) : (params.offset ?? 0)
+    const initialOffset =
+      requireIntParam('offset', typeof params.offset === 'string' ? Number(params.offset) : params.offset, 0) ?? 0
+    let offset = initialOffset
 
     while (allRows.length < maxRows) {
       const page = await runReport({ ...params, limit: pageSize, offset })
@@ -142,15 +153,6 @@ export function toRowObjects(
     })
     return result
   })
-}
-
-function requireValue(value: string | undefined, name: string): string {
-  if (!value) {
-    throw new AnalyticsKitConfigError(
-      `Missing required configuration "${name}". Pass it explicitly or set the environment variable.`,
-    )
-  }
-  return value
 }
 
 export function validatePropertyId(propertyId: string): string {

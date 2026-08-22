@@ -1,5 +1,10 @@
-import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
-import { throwApiError } from '../errors.js'
+import {
+  AnalyticsKitConfigError,
+  createConfigGetter,
+  createTimeoutSignal,
+  validateTimeoutMs,
+} from '../config.js'
+import { throwApiError, wrapRequestError } from '../errors.js'
 import { type KdEstimateParams, type KdEstimateResult } from './types.js'
 
 const API_BASE = 'https://seo.web.cafe/kd/api/v1'
@@ -17,7 +22,9 @@ export interface KdClient {
 }
 
 export function createKdClient(options: CreateKdClientOptions = {}): KdClient {
-  const apiToken = options.apiToken ?? options.env?.KD_API_TOKEN
+  const apiToken = createConfigGetter(options.env, {
+    KD_API_TOKEN: options.apiToken,
+  })('KD_API_TOKEN')
   if (!apiToken) {
     throw new AnalyticsKitConfigError(
       'Missing required configuration "KD_API_TOKEN". Generate one at https://seo.web.cafe/kd (requires Web.Cafe login), then pass it explicitly or set the environment variable.',
@@ -40,11 +47,16 @@ export function createKdClient(options: CreateKdClientOptions = {}): KdClient {
     if (params.force) search.set('force', '1')
     if (format === 'markdown') search.set('format', 'markdown')
 
-    return fetchImpl(`${API_BASE}/kd?${search}`, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${apiToken}` },
-      signal: createTimeoutSignal(options.timeoutMs),
-    })
+    const url = `${API_BASE}/kd?${search}`
+    try {
+      return await fetchImpl(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiToken}` },
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('kd', url, error)
+    }
   }
 
   async function estimateKeywordDifficulty(
@@ -52,7 +64,11 @@ export function createKdClient(options: CreateKdClientOptions = {}): KdClient {
   ): Promise<KdEstimateResult> {
     const response = await request(params, 'json')
     if (!response.ok) await throwApiError('kd', response)
-    return (await response.json()) as KdEstimateResult
+    try {
+      return (await response.json()) as KdEstimateResult
+    } catch (error) {
+      throw wrapRequestError('kd', response.url, error, 'parse')
+    }
   }
 
   async function estimateKeywordDifficultyMarkdown(
@@ -60,7 +76,11 @@ export function createKdClient(options: CreateKdClientOptions = {}): KdClient {
   ): Promise<string> {
     const response = await request(params, 'markdown')
     if (!response.ok) await throwApiError('kd', response)
-    return await response.text()
+    try {
+      return await response.text()
+    } catch (error) {
+      throw wrapRequestError('kd', response.url, error)
+    }
   }
 
   return { estimateKeywordDifficulty, estimateKeywordDifficultyMarkdown }

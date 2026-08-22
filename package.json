@@ -1,11 +1,27 @@
 {
-  "name": "analytics-kit",
-  "version": "0.2.0",
-  "private": true,
-  "description": "Typed clients for querying Google Search Console, Google Analytics 4, and Microsoft Clarity data. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
+  "name": "@pang3fan/analytics-kit",
+  "version": "0.3.0",
+  "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, and keyword difficulty data. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
+  "keywords": [
+    "google-search-console",
+    "google-analytics",
+    "ga4",
+    "microsoft-clarity",
+    "keyword-difficulty",
+    "seo",
+    "analytics",
+    "cloudflare-workers"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pang3fan-creator/analytics-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/pang3fan-creator/analytics-kit/issues"
+  },
   "engines": {
     "node": ">=18"
   },
@@ -20,10 +36,14 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsdown",
     "test": "vitest run --config vitest.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
     "jose": "^6.2.9"
