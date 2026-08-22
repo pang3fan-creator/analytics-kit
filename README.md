@@ -13,7 +13,7 @@
 
 ```bash
 # 发布后（推荐）
-pnpm add @pang3fan/analytics-kit
+pnpm add @pang3fan-creator/analytics-kit
 
 # 发布前的私有引用方式：
 pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
@@ -54,7 +54,7 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 ### Google Search Console
 
 ```ts
-import { createGscClient } from '@pang3fan/analytics-kit'
+import { createGscClient } from '@pang3fan-creator/analytics-kit'
 
 const gsc = createGscClient() // 自动读环境变量
 
@@ -78,7 +78,7 @@ const allRows = await gsc.searchAnalyticsAll({
 ### Google Analytics 4
 
 ```ts
-import { createGa4Client, toRowObjects } from '@pang3fan/analytics-kit'
+import { createGa4Client, toRowObjects } from '@pang3fan-creator/analytics-kit'
 
 const ga4 = createGa4Client()
 
@@ -111,7 +111,7 @@ const gsc = createGscClient({ timeoutMs: 30_000 })
 ### Microsoft Clarity
 
 ```ts
-import { createClarityClient } from '@pang3fan/analytics-kit'
+import { createClarityClient } from '@pang3fan-creator/analytics-kit'
 
 const clarity = createClarityClient()
 
@@ -159,7 +159,7 @@ const sessions = await clarity.listSessions({
 ### 关键词难度（哥飞版）
 
 ```ts
-import { createKdClient } from '@pang3fan/analytics-kit'
+import { createKdClient } from '@pang3fan-creator/analytics-kit'
 
 const kd = createKdClient()
 
@@ -207,7 +207,7 @@ export default {
 所有失败都抛出统一的 `AnalyticsKitError`——HTTP 错误、网络失败、超时、外部中断和响应解析失败都不会漏网，调用方只需 `instanceof` 一种判断：
 
 ```ts
-import { AnalyticsKitError } from '@pang3fan/analytics-kit'
+import { AnalyticsKitError } from '@pang3fan-creator/analytics-kit'
 
 try {
   await gsc.searchAnalytics({ ... })

@@ -1,5 +1,5 @@
 {
-  "name": "@pang3fan/analytics-kit",
+  "name": "@pang3fan-creator/analytics-kit",
   "version": "0.3.0",
   "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, and keyword difficulty data. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
   "license": "MIT",
