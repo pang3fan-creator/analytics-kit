@@ -33,6 +33,26 @@ describe('validateSiteUrl', () => {
   })
 })
 
+describe('timeoutMs', () => {
+  it('passes an abort signal when configured', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json({ rows: [] }))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl, timeoutMs: 5_000 })
+    await client.searchAnalytics({ startDate: '2026-08-01', endDate: '2026-08-02' })
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('omits the signal when not configured', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json({ rows: [] }))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+    await client.searchAnalytics({ startDate: '2026-08-01', endDate: '2026-08-02' })
+    expect(calls[0]?.init.signal).toBeUndefined()
+  })
+
+  it('rejects non-positive values', () => {
+    expect(() => createGscClient({ env: ENV, timeoutMs: 0 })).toThrow(AnalyticsKitConfigError)
+  })
+})
+
 describe('createGscClient', () => {
   it('throws when required config is missing', () => {
     expect(() => createGscClient({ env: {} })).toThrow(/GSC_SITE_URL/)

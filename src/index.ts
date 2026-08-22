@@ -3,11 +3,13 @@ export { AnalyticsKitConfigError, type EnvLike } from './config.js'
 export {
   GA4_READONLY_SCOPE,
   GSC_READONLY_SCOPE,
+  GOOGLE_READONLY_SCOPES,
   GoogleAuth,
   getSharedGoogleAuth,
   normalizePrivateKey,
   type GoogleAuthOptions,
   type GoogleCredentials,
+  type GoogleTokenProvider,
 } from './auth/google.js'
 export {
   createGscClient,
@@ -59,3 +61,17 @@ export {
   type NormalizedMetricRow,
   type RawMetricGroup,
 } from './clarity/index.js'
+export {
+  createKdClient,
+  type CreateKdClientOptions,
+  type KdClient,
+  type KdDetailRow,
+  type KdEngagement,
+  type KdEstimateParams,
+  type KdEstimateResult,
+  type KdKeywordType,
+  type KdLevel,
+  type KdLinkBudget,
+  type KdLinkBudgetTrack,
+  type KdTrend,
+} from './kd/index.js'

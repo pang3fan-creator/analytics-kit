@@ -25,6 +25,24 @@ describe('createGa4Client', () => {
     expect(() => createGa4Client({ env: {} })).toThrow(/GA4_PROPERTY_ID/)
   })
 
+  it('rejects non-positive timeoutMs', () => {
+    expect(() => createGa4Client({ env: ENV, timeoutMs: -1 })).toThrow(AnalyticsKitConfigError)
+  })
+
+  it('passes an abort signal when timeoutMs is configured', async () => {
+    const calls: Array<{ init: RequestInit }> = []
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} })
+      return Response.json({})
+    }) as typeof fetch
+    const client = createGa4Client({ env: ENV, auth: stubAuth, fetchImpl, timeoutMs: 5_000 })
+    await client.runReport({
+      dateRanges: [{ startDate: '2026-08-01', endDate: '2026-08-02' }],
+      metrics: [{ name: 'sessions' }],
+    })
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
+  })
+
   it('sends a runReport request to the right endpoint', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {

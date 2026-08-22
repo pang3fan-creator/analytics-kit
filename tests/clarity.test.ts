@@ -8,6 +8,23 @@ describe('createClarityClient', () => {
     expect(() => createClarityClient({ env: {} })).toThrow(/CLARITY_API_TOKEN/)
   })
 
+  it('rejects non-positive timeoutMs', () => {
+    expect(() => createClarityClient({ apiToken: 'tok', timeoutMs: 0 })).toThrow(
+      AnalyticsKitConfigError,
+    )
+  })
+
+  it('passes an abort signal when timeoutMs is configured', async () => {
+    const calls: Array<{ init: RequestInit }> = []
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ init: init ?? {} })
+      return Response.json([])
+    }) as typeof fetch
+    const client = createClarityClient({ apiToken: 'tok', fetchImpl, timeoutMs: 5_000 })
+    await client.getLiveInsights({ numOfDays: 1 })
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
+  })
+
   it('builds the export URL with encoded dimensions', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {

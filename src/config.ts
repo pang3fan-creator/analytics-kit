@@ -34,3 +34,14 @@ export function requireConfig(getter: ConfigGetter, key: string): string {
   }
   return value
 }
+
+export function validateTimeoutMs(timeoutMs: number | undefined): void {
+  if (timeoutMs === undefined) return
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new AnalyticsKitConfigError(`timeoutMs must be a positive number, got ${timeoutMs}`)
+  }
+}
+
+export function createTimeoutSignal(timeoutMs: number | undefined): AbortSignal | undefined {
+  return timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)
+}

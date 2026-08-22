@@ -1,6 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GoogleAuth, normalizePrivateKey } from '../src/auth/google.js'
+import { createGa4Client } from '../src/ga4/client.js'
+import { createGscClient } from '../src/gsc/client.js'
 import { AnalyticsKitError } from '../src/errors.js'
 
 function createRsaPrivateKeyPem(): string {
@@ -122,5 +124,36 @@ describe('GoogleAuth', () => {
       fetchImpl: failingFetch,
     })
     await expect(auth.getAccessToken()).rejects.toThrow(AnalyticsKitError)
+  })
+
+  it('shares a single token exchange between GSC and GA4 clients', async () => {
+    let tokenCalls = 0
+    const fetchImpl = (async (url: string | URL | Request) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') {
+        tokenCalls += 1
+        return new Response(JSON.stringify({ access_token: 'shared-token', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return Response.json({})
+    }) as typeof fetch
+
+    const env = {
+      GSC_SITE_URL: 'https://example.com/',
+      GA4_PROPERTY_ID: '424218561',
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: 'shared-sa@project.iam.gserviceaccount.com',
+      GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+    }
+    const gsc = createGscClient({ env, fetchImpl })
+    const ga4 = createGa4Client({ env, fetchImpl })
+
+    await gsc.searchAnalytics({ startDate: '2026-08-01', endDate: '2026-08-02' })
+    await ga4.runReport({
+      dateRanges: [{ startDate: '2026-08-01', endDate: '2026-08-02' }],
+      metrics: [{ name: 'sessions' }],
+    })
+
+    expect(tokenCalls).toBe(1)
   })
 })

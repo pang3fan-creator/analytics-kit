@@ -1,5 +1,9 @@
-import { GSC_READONLY_SCOPE, getSharedGoogleAuth } from '../auth/google.js'
-import { AnalyticsKitConfigError } from '../config.js'
+import {
+  GOOGLE_READONLY_SCOPES,
+  getSharedGoogleAuth,
+  type GoogleTokenProvider,
+} from '../auth/google.js'
+import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
 import { throwApiError } from '../errors.js'
 import {
   GSC_MAX_ROW_LIMIT,
@@ -9,9 +13,7 @@ import {
 
 const API_BASE = 'https://www.googleapis.com/webmasters/v3/sites'
 
-export interface GoogleTokenProvider {
-  getAccessToken(): Promise<string>
-}
+export type { GoogleTokenProvider }
 
 export interface CreateGscClientOptions {
   siteUrl?: string
@@ -20,6 +22,7 @@ export interface CreateGscClientOptions {
   env?: Record<string, string | undefined>
   auth?: GoogleTokenProvider
   fetchImpl?: typeof fetch
+  timeoutMs?: number
 }
 
 export interface GscClient {
@@ -41,9 +44,11 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
         clientEmail: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_EMAIL'), 'GOOGLE_SERVICE_ACCOUNT_EMAIL'),
         privateKey: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'), 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'),
       },
-      [GSC_READONLY_SCOPE],
+      GOOGLE_READONLY_SCOPES,
+      { fetchImpl: options.fetchImpl },
     )
   const fetchImpl = options.fetchImpl ?? fetch
+  validateTimeoutMs(options.timeoutMs)
 
   async function searchAnalytics(
     params: SearchAnalyticsParams,
@@ -75,6 +80,7 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
         startRow: params.startRow ?? 0,
         dataState: params.dataState,
       }),
+      signal: createTimeoutSignal(options.timeoutMs),
     })
 
     if (!response.ok) await throwApiError('gsc', response)

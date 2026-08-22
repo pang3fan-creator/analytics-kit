@@ -6,13 +6,22 @@ const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const GSC_READONLY_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly'
 export const GA4_READONLY_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly'
 
+export interface GoogleTokenProvider {
+  getAccessToken(): Promise<string>
+}
+
+export const GOOGLE_READONLY_SCOPES: readonly string[] = [
+  GSC_READONLY_SCOPE,
+  GA4_READONLY_SCOPE,
+]
+
 export interface GoogleCredentials {
   clientEmail: string
   privateKey: string
 }
 
 export interface GoogleAuthOptions extends GoogleCredentials {
-  scopes?: string[]
+  scopes?: readonly string[]
   fetchImpl?: typeof fetch
   now?: () => number
 }
@@ -27,7 +36,7 @@ const EXPIRY_BUFFER_MS = 60_000
 export class GoogleAuth {
   private readonly clientEmail: string
   private readonly privateKey: string
-  private readonly scopes: string[]
+  private readonly scopes: readonly string[]
   private readonly fetchImpl: typeof fetch
   private readonly now: () => number
   private cached: CachedToken | null = null
@@ -126,15 +135,38 @@ export class GoogleAuth {
 }
 
 const sharedAuthInstances = new Map<string, GoogleAuth>()
+const functionIds = new WeakMap<object, number>()
+let nextFunctionId = 1
+
+function functionId(fn: object): string {
+  let id = functionIds.get(fn)
+  if (!id) {
+    id = nextFunctionId++
+    functionIds.set(fn, id)
+  }
+  return String(id)
+}
+
+export interface SharedGoogleAuthOptions {
+  fetchImpl?: typeof fetch
+  now?: () => number
+}
 
 export function getSharedGoogleAuth(
   credentials: GoogleCredentials,
-  scopes: string[],
+  scopes: readonly string[],
+  options: SharedGoogleAuthOptions = {},
 ): GoogleAuth {
-  const cacheKey = `${credentials.clientEmail}::${[...scopes].sort().join(' ')}`
+  const { fetchImpl, now } = options
+  const cacheKey = [
+    credentials.clientEmail,
+    [...scopes].sort().join(' '),
+    fetchImpl ? `fetch:${functionId(fetchImpl)}` : 'default',
+    now ? `now:${functionId(now)}` : 'default',
+  ].join('::')
   let instance = sharedAuthInstances.get(cacheKey)
   if (!instance) {
-    instance = new GoogleAuth({ ...credentials, scopes })
+    instance = new GoogleAuth({ ...credentials, scopes, fetchImpl, now })
     sharedAuthInstances.set(cacheKey, instance)
   }
   return instance

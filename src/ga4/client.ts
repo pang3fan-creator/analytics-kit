@@ -1,5 +1,9 @@
-import { GA4_READONLY_SCOPE, getSharedGoogleAuth } from '../auth/google.js'
-import { AnalyticsKitConfigError } from '../config.js'
+import {
+  GOOGLE_READONLY_SCOPES,
+  getSharedGoogleAuth,
+  type GoogleTokenProvider,
+} from '../auth/google.js'
+import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
 import { throwApiError } from '../errors.js'
 import {
   GA4_MAX_ROW_LIMIT,
@@ -10,9 +14,7 @@ import {
 
 const API_BASE = 'https://analyticsdata.googleapis.com/v1beta/properties'
 
-export interface GoogleTokenProvider {
-  getAccessToken(): Promise<string>
-}
+export type { GoogleTokenProvider }
 
 export interface CreateGa4ClientOptions {
   propertyId?: string
@@ -21,6 +23,7 @@ export interface CreateGa4ClientOptions {
   env?: Record<string, string | undefined>
   auth?: GoogleTokenProvider
   fetchImpl?: typeof fetch
+  timeoutMs?: number
 }
 
 export interface Ga4Client {
@@ -54,9 +57,11 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
         clientEmail: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_EMAIL'), 'GOOGLE_SERVICE_ACCOUNT_EMAIL'),
         privateKey: requireValue(getter('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'), 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'),
       },
-      [GA4_READONLY_SCOPE],
+      GOOGLE_READONLY_SCOPES,
+      { fetchImpl: options.fetchImpl },
     )
   const fetchImpl = options.fetchImpl ?? fetch
+  validateTimeoutMs(options.timeoutMs)
 
   async function runReport(params: RunReportParams): Promise<RunReportResponse> {
     if (!params.dateRanges?.length) {
@@ -90,6 +95,7 @@ export function createGa4Client(options: CreateGa4ClientOptions = {}): Ga4Client
         keepEmptyRows: params.keepEmptyRows,
         returnPropertyQuota: params.returnPropertyQuota,
       }),
+      signal: createTimeoutSignal(options.timeoutMs),
     })
 
     if (!response.ok) await throwApiError('ga4', response)

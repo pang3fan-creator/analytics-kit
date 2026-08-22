@@ -1,5 +1,5 @@
 export interface AnalyticsKitErrorOptions {
-  platform: 'gsc' | 'ga4' | 'clarity' | 'google-auth'
+  platform: 'gsc' | 'ga4' | 'clarity' | 'google-auth' | 'kd'
   status?: number
   body?: unknown
   url?: string

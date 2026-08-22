@@ -1,10 +1,11 @@
 # analytics-kit
 
-类型安全的网站分析数据查询客户端，用于在 Node.js 项目中查询三个平台的数据：
+类型安全的网站分析数据查询客户端，用于在 Node.js 项目中查询四个平台的数据：
 
 - **Google Search Console**（搜索表现：点击/展示/排名/CTR）
 - **Google Analytics 4**（runReport 报表）
 - **Microsoft Clarity**（仪表盘指标 + 实验性会话列表）
+- **关键词难度（哥飞版）**（seo.web.cafe 的关键词难度分、搜索量趋势与外链预算）
 
 零 Node 专有依赖（仅 `jose`），基于全局 `fetch`，可在 Node.js 18+ / Cloudflare Workers / Deno / Bun 中运行。刻意不使用 `googleapis` 等官方包，因为它们依赖的 google-auth-library/gaxios 栈无法可靠运行在 Workers 等 edge 运行时。
 
@@ -42,6 +43,7 @@ pnpm add file:../analytics-kit
 | `GSC_SITE_URL` | GSC 属性：`https://example.com/` 或 `sc-domain:example.com` |
 | `GA4_PROPERTY_ID` | GA4 纯数字 Property ID（不是 `G-` 开头的数据流 ID） |
 | `CLARITY_API_TOKEN` | Clarity 项目 API Token |
+| `KD_API_TOKEN` | 关键词难度（哥飞版）API Token，在 [seo.web.cafe/kd](https://seo.web.cafe/kd) 登录后生成（`wc_mcp_` 前缀） |
 
 所有变量都可以不设——改为在创建客户端时显式传参（Cloudflare Workers 无 process.env 时用这种方式）。
 
@@ -96,7 +98,13 @@ const all = await ga4.runReportAll({
 })
 ```
 
-GA4 与 GSC 共享同一服务账号凭据时，access token 自动复用缓存。
+GA4 与 GSC 共享同一服务账号凭据时，access token 自动复用缓存：两个客户端默认都以合并后的只读 scopes（`webmasters.readonly` + `analytics.readonly`）请求 token，同凭据每小时只换一次。
+
+所有客户端都支持 `timeoutMs`（毫秒）为每次请求注入超时：
+
+```ts
+const gsc = createGscClient({ timeoutMs: 30_000 })
+```
 
 ### Microsoft Clarity
 
@@ -146,6 +154,35 @@ const sessions = await clarity.listSessions({
 
 响应结构未文档化，返回解析后的 JSON 原样值。
 
+### 关键词难度（哥飞版）
+
+```ts
+import { createKdClient } from 'analytics-kit'
+
+const kd = createKdClient()
+
+const result = await kd.estimateKeywordDifficulty({
+  keyword: 'ai photo editor', // 必填，英文关键词
+  gl: 'us',                   // 可选，默认 us
+  hl: 'en',                   // 可选，默认 en
+  force: true,                // 可选，跳过 7 天结论缓存强制重算
+})
+
+result.score          // 难度分 0–100（品牌词为「衍生内容进入难度」口径）
+result.level          // '极易' | '容易' | '中等' | '困难' | '极难'
+result.keywordType    // 'generic' | 'brand'（自动识别品牌词）
+result.reasons        // 中文判断原因与各信号加减分明细
+result.keywordVolume  // 月搜索量（可能为 null）
+result.keywordTrend   // { domain, volume, estimatedValue, ratio }，ratio ≥ 1 表示快速上升期
+result.linkBudget     // 进入前十的引用域预算：quality / directory 两轨 low/mid/high
+result.details        // 前十盘面明细：DR、访问量、域名年龄、是否专门经营、体验数据等
+
+// 自包含 Markdown 报告（适合存档 / 转发 / 喂给 AI）
+const report = await kd.estimateKeywordDifficultyMarkdown({ keyword: 'ai logo maker' })
+```
+
+额度说明：网页 / MCP / HTTP API 三端共用每日额度（游客 10 次、登录用户 100 次、VIP 500 次），另有每分钟 10 次的瞬时保险丝；429 错误体中的 `error` 字段可区分 `rate`（触发保险丝）与 `quota`（日额度用完）。
+
 ## Cloudflare Workers 中使用
 
 Workers 没有 `process.env`，创建客户端时显式传配置即可：
@@ -174,7 +211,7 @@ try {
   await gsc.searchAnalytics({ ... })
 } catch (error) {
   if (error instanceof AnalyticsKitError) {
-    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'google-auth'
+    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'kd' | 'google-auth'
     error.status    // HTTP 状态码
     error.body      // 服务端错误体
   }
@@ -183,19 +220,21 @@ try {
 
 ## 平台限制速查
 
-| 限制 | GSC | GA4 | Clarity |
-|---|---|---|---|
-| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） |
-| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** |
-| 频率限制 | 1,200 QPM/站点 | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** |
-| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 |
+| 限制 | GSC | GA4 | Clarity | 关键词难度（哥飞版） |
+|---|---|---|---|---|
+| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 单关键词一次查询 |
+| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 实时计算 + 7 天结论缓存 |
+| 频率限制 | 1,200 QPM/站点 | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 三端共享日额度（游客 10 / 登录 100 / VIP 500）+ 10 次/分钟 |
+| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 实时 |
+
+GA4 注意：单请求最多返回 250,000 行；`runReportAll` 通过 offset 深翻页拉取更大结果集时，官方服务端在大 offset 下可能出现不稳定或超时，建议用 `maxRows` 控制总量或缩小维度基数。
 
 Clarity 官方 API 只覆盖近 72 小时且每天仅 10 次调用——若需历史留存，请在业务侧定时调用并将结果持久化到自己的存储。
 
 ## 开发
 
 ```bash
-pnpm test        # vitest 单测（27 个）
+pnpm test        # vitest 单测
 pnpm typecheck   # tsc --noEmit
 pnpm build       # tsdown 构建 dist/
 ```

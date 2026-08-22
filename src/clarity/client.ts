@@ -1,4 +1,4 @@
-import { AnalyticsKitConfigError } from '../config.js'
+import { AnalyticsKitConfigError, createTimeoutSignal, validateTimeoutMs } from '../config.js'
 import { throwApiError } from '../errors.js'
 import {
   CLARITY_SORT_ENUM,
@@ -29,6 +29,7 @@ export interface CreateClarityClientOptions {
   apiToken?: string
   env?: Record<string, string | undefined>
   fetchImpl?: typeof fetch
+  timeoutMs?: number
 }
 
 export interface ClarityClient {
@@ -47,6 +48,7 @@ export function createClarityClient(
     )
   }
   const fetchImpl = options.fetchImpl ?? fetch
+  validateTimeoutMs(options.timeoutMs)
   const authHeaders = {
     Authorization: `Bearer ${apiToken}`,
     'Content-Type': 'application/json',
@@ -78,6 +80,7 @@ export function createClarityClient(
     const response = await fetchImpl(`${EXPORT_API_BASE}/project-live-insights?${search}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${apiToken}` },
+      signal: createTimeoutSignal(options.timeoutMs),
     })
     if (!response.ok) await throwApiError('clarity', response)
     return (await response.json()) as RawMetricGroup[]
@@ -110,6 +113,7 @@ export function createClarityClient(
         filters,
         count,
       }),
+      signal: createTimeoutSignal(options.timeoutMs),
     })
     if (!response.ok) await throwApiError('clarity', response)
     return await response.json()
