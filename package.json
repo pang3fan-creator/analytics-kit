@@ -1,7 +1,7 @@
 {
   "name": "@pang3fan-creator/analytics-kit",
-  "version": "0.3.0",
-  "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, and keyword difficulty data. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
+  "version": "0.4.0",
+  "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, Bing Webmaster Tools, and keyword difficulty data. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -10,6 +10,8 @@
     "google-analytics",
     "ga4",
     "microsoft-clarity",
+    "bing-webmaster",
+    "bing",
     "keyword-difficulty",
     "seo",
     "analytics",

@@ -15,6 +15,7 @@ const {
   createGa4Client,
   createClarityClient,
   createKdClient,
+  createBingClient,
   AnalyticsKitError,
   AnalyticsKitConfigError,
 } = kit
@@ -118,6 +119,20 @@ await runCase('GA4 报表', async () => {
     limit: 5,
   })
   return `rowCount=${report.rowCount ?? 0}，返回 ${(report.rows ?? []).length} 行`
+})
+
+await runCase('Bing 排名与流量', async () => {
+  const bing = createBingClient({ env, timeoutMs: TIMEOUT_MS })
+  const [traffic, queries, pages] = await Promise.all([
+    bing.getRankAndTrafficStats(),
+    bing.getQueryStats(),
+    bing.getPageStats(),
+  ])
+  if (traffic.length === 0) {
+    return `站点 ${bing.siteUrl} 暂无排名数据（接口连通、鉴权通过即视为通过，关键词 ${queries.length} 条/页面 ${pages.length} 条）`
+  }
+  const latest = traffic[traffic.length - 1]
+  return `${traffic.length} 天数据，最新 ${latest.date}: clicks=${latest.clicks} impressions=${latest.impressions}；关键词 ${queries.length} 条，页面 ${pages.length} 条`
 })
 
 console.log('\n===== 冒烟测试汇总 =====')

@@ -80,3 +80,12 @@ export {
   type KdLinkBudgetTrack,
   type KdTrend,
 } from './kd/index.js'
+export {
+  createBingClient,
+  validateBingSiteUrl,
+  type CreateBingClientOptions,
+  type BingClient,
+  type BingPageRow,
+  type BingQueryRow,
+  type BingTrafficRow,
+} from './bing/index.js'
