@@ -1,7 +1,7 @@
 export type AnalyticsKitErrorKind = 'http' | 'network' | 'timeout' | 'abort' | 'parse'
 
 export interface AnalyticsKitErrorOptions {
-  platform: 'gsc' | 'ga4' | 'clarity' | 'google-auth' | 'kd' | 'bing'
+  platform: 'gsc' | 'ga4' | 'clarity' | 'google-auth' | 'kd' | 'bing' | 'ahrefs'
   status?: number
   body?: unknown
   url?: string

@@ -1,11 +1,12 @@
 # analytics-kit
 
-类型安全的网站分析数据查询客户端，用于在 Node.js 项目中查询五个平台的数据：
+类型安全的网站分析数据查询客户端，用于在 Node.js 项目中查询六个平台的数据：
 
 - **Google Search Console**（搜索表现：点击/展示/排名/CTR）
 - **Google Analytics 4**（runReport 报表）
 - **Microsoft Clarity**（仪表盘指标 + 实验性会话列表）
 - **Bing Webmaster Tools**（排名与流量 / 关键词 / 页面）
+- **Ahrefs**（免费公开端点：域名权重 DR 查询）
 - **关键词难度（哥飞版）**（seo.web.cafe 的关键词难度分、搜索量趋势与外链预算）
 
 零 Node 专有依赖（仅 `jose`），基于全局 `fetch`，可在 Node.js 18+ / Cloudflare Workers / Deno / Bun 中运行。刻意不使用 `googleapis` 等官方包，因为它们依赖的 google-auth-library/gaxios 栈无法可靠运行在 Workers 等 edge 运行时。
@@ -43,6 +44,12 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 - **API Key 按账号生成（不是站点）**，一个 Key 可用于账号下所有已验证站点；删除后必须更新所有引用它的项目
 - 站点标识为 URL-prefix 形式（如 `https://example.com/`），Bing 不支持 Google 的 `sc-domain:` 网域资源语法
 
+### Ahrefs（当前仅免费公开端点）
+
+- Ahrefs → Account settings → **API keys** → 生成 APIv3 Key（无需付费订阅；公共端点免费、消耗 0 units）
+- 注意：`site-audit/*`、`keywords-explorer/*` 等订阅端点在公共 Key 下会 401（返 `["Error","Unauthorized"]`），仅 `subscription-info/limits-and-usage` 在付费计划下可用；本库目前只实现免费能力，付费端点待升级 Lite+ 后按需扩展
+- 域名权重数据公开显示需标注 "Domain Rating by Ahrefs"（[许可条款](http://ahrefs.com/legal/domain-rating-license)）
+
 ## 环境变量
 
 | 变量 | 说明 |
@@ -54,6 +61,7 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 | `CLARITY_API_TOKEN` | Clarity 项目 API Token |
 | `BING_API_KEY` | Bing Webmaster API Key（设置 → API Access → API Key，账号级） |
 | `BING_SITE_URL` | Bing 站点标识，URL-prefix 形式，如 `https://example.com/` |
+| `AHREFS_API_KEY` | Ahrefs APIv3 Key（Account settings → API keys；免费公共端点无需订阅） |
 | `KD_API_TOKEN` | 关键词难度（哥飞版）API Token，在 [seo.web.cafe/kd](https://seo.web.cafe/kd) 登录后生成（`wc_mcp_` 前缀） |
 
 所有变量都可以不设——改为在创建客户端时显式传参（Cloudflare Workers 无 process.env 时用这种方式）。
@@ -142,6 +150,25 @@ Bing 走官方 **JSON/HTTP 协议**（其 SOAP/POX 协议将于 2026-08-31 退�
 - **日期格式**：微软序列化为 `/Date(毫秒数±时区)/`，本库已按**带时区的本地日历日期**归一化为 `YYYY-MM-DD`（不会因 UTC 截断出现跨日偏移）
 - **日期范围**：`GetQueryStats` / `GetPageStats` 不支持服务端日期参数，返回全量数据，需要窗口时请客户端过滤
 - 误传 `sc-domain:` 形式的站点标识会抛出带说明的 `AnalyticsKitConfigError`
+
+### Ahrefs
+
+```ts
+import { createAhrefsClient } from '@pang3fan-creator/analytics-kit'
+
+const ahrefs = createAhrefsClient() // 自动读环境变量
+
+// 任意域名/URL 的 Domain Rating（0 units，免费）
+const dr = await ahrefs.getDomainRating('tanship.app')
+console.log(dr.domainRating) // 22
+console.log(dr.license)      // 署名条款 URL（公开显示时需标注 "Domain Rating by Ahrefs"）
+
+// 查看当前 Key 的计划/额度（0 units；公共 Key 会 401，需 Lite+ 计划）
+const limits = await ahrefs.getLimitsAndUsage()
+console.log(limits.subscription, limits.unitsUsageApiKey, limits.unitsLimitApiKey, limits.usageResetDate)
+```
+
+当前覆盖官方免费公开端点；`site-audit` / `keywords-explorer` 等订阅端点消耗 API units（50/次起），需要升级到 Lite 及以上后才可用（届时再按需扩展方法）。
 
 ### Microsoft Clarity
 
@@ -248,7 +275,7 @@ try {
   await gsc.searchAnalytics({ ... })
 } catch (error) {
   if (error instanceof AnalyticsKitError) {
-    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'kd' | 'bing' | 'google-auth'
+    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'kd' | 'bing' | 'ahrefs' | 'google-auth'
     error.kind      // 'http' | 'network' | 'timeout' | 'abort' | 'parse'
     error.status    // HTTP 状态码（仅 kind === 'http' 时存在）
     error.body      // 服务端错误体（仅 HTTP 错误）
@@ -261,12 +288,12 @@ try {
 
 ## 平台限制速查
 
-| 限制 | GSC | GA4 | Clarity | 关键词难度（哥飞版） | Bing |
-|---|---|---|---|---|---|
-| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 单关键词一次查询 | 近月按天聚合，无分行参数 |
-| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 实时计算 + 7 天结论缓存 | 约一个月（按天） |
-| 频率限制 | 1,200 QPM/站点 | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 三端共享日额度（游客 10 / 登录 100 / VIP 500）+ 10 次/分钟 | 官方未公开限额（宽松） |
-| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 实时 | 4–5 天 |
+| 限制 | GSC | GA4 | Clarity | 关键词难度（哥飞版） | Bing | Ahrefs |
+|---|---|---|---|---|---|---|
+| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 单关键词一次查询 | 近月按天聚合，无分行参数 | 单域名 DR 一次查询 |
+| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 实时计算 + 7 天结论缓存 | 约一个月（按天） | 实时 |
+| 频率限制 | 1,200 QPM/站点 | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 三端共享日额度（游客 10 / 登录 100 / VIP 500）+ 10 次/分钟 | 官方未公开限额（宽松） | 免费公开端点 0 units，无公布限额 |
+| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 实时 | 4–5 天 | 实时 |
 
 GA4 注意：单请求最多返回 250,000 行；`runReportAll` 通过 offset 深翻页拉取更大结果集时，官方服务端在大 offset 下可能出现不稳定或超时，建议用 `maxRows` 控制总量或缩小维度基数。
 
