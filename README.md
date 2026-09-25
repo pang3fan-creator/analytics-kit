@@ -7,17 +7,17 @@
 - **Microsoft Clarity**（仪表盘指标 + 实验性会话列表）
 - **Bing Webmaster Tools**（排名与流量 / 关键词 / 页面）
 - **Ahrefs**（免费公开端点：域名权重 DR 查询）
-- **关键词难度（哥飞版）**（seo.web.cafe 的关键词难度分、搜索量趋势与外链预算）
+- **关键词难度（哥飞版）**（seo.web.cafe 的关键词难度分、搜索量趋势与外链预算；走旧版单工具端点）
 
 零 Node 专有依赖（仅 `jose`），基于全局 `fetch`，可在 Node.js 18+ / Cloudflare Workers / Deno / Bun 中运行。刻意不使用 `googleapis` 等官方包，因为它们依赖的 google-auth-library/gaxios 栈无法可靠运行在 Workers 等 edge 运行时。
 
 ## 安装
 
 ```bash
-# 发布后（推荐）
+# 从 npm 安装（推荐）
 pnpm add @pang3fan-creator/analytics-kit
 
-# 发布前的私有引用方式：
+# 需要跟仓库里尚未发布的改动时：
 pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 ```
 
@@ -144,7 +144,7 @@ const queries = await bing.getQueryStats()
 const pages = await bing.getPageStats()
 ```
 
-Bing 走官方 **JSON/HTTP 协议**（其 SOAP/POX 协议将于 2026-08-31 退役，本库只使用 JSON 端点）。单个 API Key 可查询账号下所有已验证站点，按 `BING_SITE_URL` 区分目标站。注意三点：
+Bing 走官方 **JSON/HTTP 协议**（其 SOAP/POX 协议已于 2026-08-31 退役，本库只使用 JSON 端点）。单个 API Key 可查询账号下所有已验证站点，按 `BING_SITE_URL` 区分目标站。注意三点：
 
 - **位置字段粒度**：`avgClickPosition` / `avgImpressionPosition` 与 GSC 的 `position` 不同，是 Bing 原始刻度（如 `18` 对应 UI 显示的 `1.8`），展示前请自行 ÷10
 - **日期格式**：微软序列化为 `/Date(毫秒数±时区)/`，本库已按**带时区的本地日历日期**归一化为 `YYYY-MM-DD`（不会因 UTC 截断出现跨日偏移）
@@ -245,7 +245,9 @@ result.details        // 前十盘面明细：DR、访问量、域名年龄、�
 const report = await kd.estimateKeywordDifficultyMarkdown({ keyword: 'ai logo maker' })
 ```
 
-额度说明：网页 / MCP / HTTP API 三端共用每日额度（游客 10 次、登录用户 100 次、VIP 500 次），另有每分钟 10 次的瞬时保险丝；429 错误体中的 `error` 字段可区分 `rate`（触发保险丝）与 `quota`（日额度用完）。
+额度说明：网页 / MCP / HTTP API 三端共用每日额度（游客 10 次、登录用户 100 次、VIP 500 次），另有每分钟 10 次的瞬时保险丝；429 错误体中的 `code` 字段可区分 `rate`（触发保险丝）与 `quota`（额度用完）。
+
+端点说明：本库封装的是该工具的**旧版单工具端点** `GET https://seo.web.cafe/kd/api/v1/kd`，返回扁平 JSON（就是上面的字段结构）；`estimateKeywordDifficultyMarkdown` 会带 `format=markdown` **再发一次请求**。同一家另有一套新的统一 API（[seo.web.cafe/api](https://seo.web.cafe/api/)，32 个接口，`POST /api/v1/<tool>`，响应为 `{ ok, tool, requestId, credits, data, markdown }` 信封），按次扣积分、无免费额度，本库**未封装**。
 
 ## Cloudflare Workers 中使用
 
@@ -279,6 +281,7 @@ try {
     error.kind      // 'http' | 'network' | 'timeout' | 'abort' | 'parse'
     error.status    // HTTP 状态码（仅 kind === 'http' 时存在）
     error.body      // 服务端错误体（仅 HTTP 错误）
+    error.url       // 请求地址（Bing 这类把 apikey 放在 query 上的平台已脱敏）
     error.cause     // 原始错误（仅非 HTTP 错误）
   }
 }
@@ -302,9 +305,18 @@ Clarity 官方 API 只覆盖近 72 小时且每天仅 10 次调用——若需�
 ## 开发
 
 ```bash
-pnpm test        # vitest 单测（全部 mock fetch，不发真实网络请求）
-pnpm typecheck   # tsc --noEmit
-pnpm build       # tsdown 构建 dist/
+pnpm test                                # vitest 单测（全部 mock fetch，不发真实网络请求）
+pnpm typecheck                           # tsc --noEmit
+pnpm build                               # tsdown 构建 dist/
+pnpm exec vitest run tests/gsc.test.ts   # 只跑单个平台的测试
 ```
 
-发布：`npm publish`（需先登录 npm 账号 `pang3fan-creator`；`prepublishOnly` 钩子会自动跑 typecheck + test + build）。接入真实凭据的冒烟验证建议在各业务项目中进行。
+真实凭据冒烟：`node scripts/smoke.mjs` 会依次打六个平台的真实接口（需先 `pnpm build`，且根目录 `.env` 里是真值）。Google 端点（GSC / GA4 的 token 交换）需要代理：
+
+```bash
+NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
+```
+
+`NODE_USE_ENV_PROXY=1` 需要 Node ≥ 24；KD / Clarity / Bing / Ahrefs 可直连。该脚本不打进发布包（`files: ["dist"]`）。
+
+发布：`npm publish`（需先登录 npm 账号 `pang3fan-creator`；`prepublishOnly` 钩子会自动跑 typecheck + test + build）。
