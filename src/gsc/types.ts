@@ -50,4 +50,74 @@ export interface SearchAnalyticsResponse {
   responseAggregationType?: string
 }
 
+export type GscIndexVerdict =
+  | 'VERDICT_UNSPECIFIED'
+  | 'PASS'
+  | 'PARTIAL'
+  | 'FAIL'
+  | 'NEUTRAL'
+
+export type GscRobotsTxtState =
+  | 'ROBOTS_TXT_STATE_UNSPECIFIED'
+  | 'ALLOWED'
+  | 'DISALLOWED'
+
+export type GscIndexingState =
+  | 'INDEXING_STATE_UNSPECIFIED'
+  | 'INDEXING_ALLOWED'
+  | 'BLOCKED_BY_META_TAG'
+  | 'BLOCKED_BY_HTTP_HEADER'
+  | 'BLOCKED_BY_ROBOTS_TXT'
+
+export type GscPageFetchState =
+  | 'PAGE_FETCH_STATE_UNSPECIFIED'
+  | 'SUCCESSFUL'
+  | 'SOFT_404'
+  | 'BLOCKED_ROBOTS_TXT'
+  | 'NOT_FOUND'
+  | 'ACCESS_DENIED'
+  | 'SERVER_ERROR'
+  | 'REDIRECT_ERROR'
+  | 'ACCESS_FORBIDDEN'
+  | 'BLOCKED_4XX'
+  | 'INTERNAL_CRAWL_ERROR'
+  | 'INVALID_URL'
+
+export type GscCrawledAs =
+  | 'CRAWLING_USER_AGENT_UNSPECIFIED'
+  | 'DESKTOP'
+  | 'MOBILE'
+
+export interface GscInspectUrlParams {
+  inspectionUrl: string
+  siteUrl?: string
+  languageCode?: string
+}
+
+export interface GscIndexStatusResult {
+  verdict: GscIndexVerdict
+  /** Localized human-readable coverage state, e.g. "Crawled - currently not indexed". */
+  coverageState?: string
+  robotsTxtState: GscRobotsTxtState
+  indexingState: GscIndexingState
+  pageFetchState: GscPageFetchState
+  crawledAs?: GscCrawledAs
+  lastCrawlTime?: string
+  googleCanonical?: string
+  userCanonical?: string
+  referringUrls: string[]
+  sitemap: string[]
+}
+
+/**
+ * Normalized URL Inspection result. Only `indexStatusResult` is normalized;
+ * `raw` keeps the full `inspectionResult` payload (AMP, rich results, mobile usability).
+ */
+export interface GscUrlInspectionResult {
+  inspectionResultLink?: string
+  indexStatusResult: GscIndexStatusResult
+  /** Full `inspectionResult` object returned by Google, including `ampResult` / `richResultsResult` when present. */
+  raw: Record<string, unknown>
+}
+
 export const GSC_MAX_ROW_LIMIT = 25_000

@@ -11,14 +11,23 @@ import {
   requireIntParam,
   validateTimeoutMs,
 } from '../config.js'
-import { throwApiError, wrapRequestError } from '../errors.js'
+import { AnalyticsKitError, throwApiError, wrapRequestError } from '../errors.js'
 import {
   GSC_MAX_ROW_LIMIT,
+  type GscCrawledAs,
+  type GscIndexStatusResult,
+  type GscIndexingState,
+  type GscIndexVerdict,
+  type GscInspectUrlParams,
+  type GscPageFetchState,
+  type GscRobotsTxtState,
+  type GscUrlInspectionResult,
   type SearchAnalyticsParams,
   type SearchAnalyticsResponse,
 } from './types.js'
 
 const API_BASE = 'https://www.googleapis.com/webmasters/v3/sites'
+const INSPECTION_API_URL = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect'
 
 export type { GoogleTokenProvider }
 
@@ -39,6 +48,11 @@ export interface GscClient {
     params: SearchAnalyticsParams,
     options?: { maxRows?: number },
   ): Promise<SearchAnalyticsResponse['rows']>
+  inspectUrl(params: GscInspectUrlParams): Promise<GscUrlInspectionResult>
+  inspectUrls(
+    urls: readonly string[],
+    options?: Omit<GscInspectUrlParams, 'inspectionUrl'>,
+  ): Promise<GscUrlInspectionResult[]>
 }
 
 export function createGscClient(options: CreateGscClientOptions = {}): GscClient {
@@ -130,7 +144,59 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
     return allRows.slice(0, maxRows)
   }
 
-  return { siteUrl, searchAnalytics, searchAnalyticsAll }
+  async function inspectUrl(
+    params: GscInspectUrlParams,
+  ): Promise<GscUrlInspectionResult> {
+    const inspectionUrl = validateInspectionUrl(params.inspectionUrl)
+    const targetSiteUrl =
+      params.siteUrl === undefined ? siteUrl : validateSiteUrl(params.siteUrl)
+    const languageCode = params.languageCode?.trim()
+    if (params.languageCode !== undefined && !languageCode) {
+      throw new AnalyticsKitConfigError('languageCode must be a non-empty string')
+    }
+
+    const body: Record<string, string> = { inspectionUrl, siteUrl: targetSiteUrl }
+    if (languageCode) body.languageCode = languageCode
+
+    const token = await auth.getAccessToken()
+    let response: Response
+    try {
+      response = await fetchImpl(INSPECTION_API_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('gsc', INSPECTION_API_URL, error)
+    }
+
+    if (!response.ok) await throwApiError('gsc', response)
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch (error) {
+      throw wrapRequestError('gsc', INSPECTION_API_URL, error, 'parse')
+    }
+    return normalizeInspectionResult(payload, INSPECTION_API_URL)
+  }
+
+  async function inspectUrls(
+    urls: readonly string[],
+    params: Omit<GscInspectUrlParams, 'inspectionUrl'> = {},
+  ): Promise<GscUrlInspectionResult[]> {
+    for (const inspectionUrl of urls) validateInspectionUrl(inspectionUrl)
+    const results: GscUrlInspectionResult[] = []
+    for (const inspectionUrl of urls) {
+      results.push(await inspectUrl({ ...params, inspectionUrl }))
+    }
+    return results
+  }
+
+  return { siteUrl, searchAnalytics, searchAnalyticsAll, inspectUrl, inspectUrls }
 }
 
 export function validateSiteUrl(siteUrl: string): string {
@@ -143,4 +209,84 @@ export function validateSiteUrl(siteUrl: string): string {
   throw new AnalyticsKitConfigError(
     `Invalid GSC_SITE_URL "${siteUrl}". Use a URL-prefix property like "https://example.com/" or "https://example.com/blog/", or a domain property like "sc-domain:example.com".`,
   )
+}
+
+function validateInspectionUrl(inspectionUrl: string): string {
+  const trimmed = inspectionUrl.trim()
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    throw new AnalyticsKitConfigError(
+      `Invalid inspectionUrl "${inspectionUrl}". Pass a fully-qualified http(s) URL.`,
+    )
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new AnalyticsKitConfigError(
+      `Invalid inspectionUrl "${inspectionUrl}". Pass a fully-qualified http(s) URL.`,
+    )
+  }
+  return trimmed
+}
+
+type RawRecord = Record<string, unknown>
+
+function asRecord(value: unknown): RawRecord | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as RawRecord)
+    : undefined
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function normalizeInspectionResult(
+  payload: unknown,
+  url: string,
+): GscUrlInspectionResult {
+  const inspection = asRecord(asRecord(payload)?.inspectionResult)
+  const raw = asRecord(inspection?.indexStatusResult)
+  if (!inspection || !raw) {
+    throw new AnalyticsKitError(
+      'gsc response is missing inspectionResult.indexStatusResult',
+      { platform: 'gsc', kind: 'parse', url },
+    )
+  }
+
+  const indexStatusResult: GscIndexStatusResult = {
+    verdict: (asString(raw.verdict) ?? 'VERDICT_UNSPECIFIED') as GscIndexVerdict,
+    robotsTxtState: (asString(raw.robotsTxtState) ??
+      'ROBOTS_TXT_STATE_UNSPECIFIED') as GscRobotsTxtState,
+    indexingState: (asString(raw.indexingState) ??
+      'INDEXING_STATE_UNSPECIFIED') as GscIndexingState,
+    pageFetchState: (asString(raw.pageFetchState) ??
+      'PAGE_FETCH_STATE_UNSPECIFIED') as GscPageFetchState,
+    referringUrls: asStringArray(raw.referringUrls),
+    sitemap: asStringArray(raw.sitemap),
+  }
+
+  const coverageState = asString(raw.coverageState)
+  if (coverageState) indexStatusResult.coverageState = coverageState
+  const crawledAs = asString(raw.crawledAs)
+  if (crawledAs) indexStatusResult.crawledAs = crawledAs as GscCrawledAs
+  const lastCrawlTime = asString(raw.lastCrawlTime)
+  if (lastCrawlTime) indexStatusResult.lastCrawlTime = lastCrawlTime
+  const googleCanonical = asString(raw.googleCanonical)
+  if (googleCanonical) indexStatusResult.googleCanonical = googleCanonical
+  const userCanonical = asString(raw.userCanonical)
+  if (userCanonical) indexStatusResult.userCanonical = userCanonical
+
+  const inspectionResultLink = asString(inspection.inspectionResultLink)
+  return {
+    ...(inspectionResultLink ? { inspectionResultLink } : {}),
+    indexStatusResult,
+    raw: inspection,
+  }
 }

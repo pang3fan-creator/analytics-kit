@@ -68,7 +68,16 @@ function describeError(error) {
 
 const results = []
 
+const ONLY = process.env.SMOKE_ONLY
+  ? new Set(
+      process.env.SMOKE_ONLY.split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+    )
+  : null
+
 async function runCase(name, fn) {
+  if (ONLY && !ONLY.has(name)) return
   process.stdout.write(`[${name}] 测试中...`)
   try {
     const detail = await fn()
@@ -111,6 +120,20 @@ await runCase('GSC 搜索表现', async () => {
   return `${rows.length} 行${rows.length === 0 ? '（站点近几日无搜索数据，接口连通即视为通过）' : ''}`
 })
 
+await runCase('GSC URL 检查', async () => {
+  const gsc = createGscClient({
+    env,
+    siteUrl: 'sc-domain:tanship.app',
+    timeoutMs: TIMEOUT_MS,
+  })
+  const result = await gsc.inspectUrl({
+    inspectionUrl: 'https://tanship.app/',
+    languageCode: 'en-US',
+  })
+  const status = result.indexStatusResult
+  return `verdict=${status.verdict} coverageState=${status.coverageState ?? '(absent)'} canonical=${status.googleCanonical ?? '(absent)'}`
+})
+
 await runCase('GA4 报表', async () => {
   const ga4 = createGa4Client({ env, timeoutMs: TIMEOUT_MS })
   const report = await ga4.runReport({
@@ -147,6 +170,10 @@ await runCase('Ahrefs 域名权重', async () => {
 })
 
 console.log('\n===== 冒烟测试汇总 =====')
+if (results.length === 0) {
+  console.error(`SMOKE_ONLY 没有匹配任何用例：${process.env.SMOKE_ONLY}`)
+  process.exit(1)
+}
 for (const r of results) {
   console.log(`${r.ok ? '✓' : '✗'} ${r.name}: ${r.detail}`)
 }

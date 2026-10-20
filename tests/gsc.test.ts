@@ -325,3 +325,305 @@ describe('createGscClient', () => {
     expect((error as AnalyticsKitError).message).toContain('permission denied')
   })
 })
+
+describe('inspectUrl', () => {
+  const INSPECTION_URL = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect'
+
+  const INSPECTION_PAYLOAD = {
+    inspectionResult: {
+      inspectionResultLink:
+        'https://search.google.com/search-console/inspect?resource_id=sc-domain%3Aexample.com',
+      indexStatusResult: {
+        verdict: 'NEUTRAL',
+        coverageState: 'Crawled - currently not indexed',
+        robotsTxtState: 'ALLOWED',
+        indexingState: 'INDEXING_ALLOWED',
+        pageFetchState: 'SUCCESSFUL',
+        lastCrawlTime: '2026-08-20T10:00:00Z',
+        crawledAs: 'MOBILE',
+        googleCanonical: 'https://example.com/',
+        userCanonical: 'https://example.com/',
+        referringUrls: ['https://example.com/blog/'],
+        sitemap: ['https://example.com/sitemap.xml'],
+      },
+    },
+  }
+
+  it('sends the inspection request and normalizes the result', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json(INSPECTION_PAYLOAD))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const result = await client.inspectUrl({
+      inspectionUrl: 'https://example.com/blog/post',
+      languageCode: 'en-US',
+    })
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe(INSPECTION_URL)
+    expect(calls[0]?.init.method).toBe('POST')
+    const headers = calls[0]?.init.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer stub-token')
+    expect(headers['Content-Type']).toBe('application/json')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      inspectionUrl: 'https://example.com/blog/post',
+      siteUrl: 'https://example.com/',
+      languageCode: 'en-US',
+    })
+    expect(result).toEqual({
+      ...INSPECTION_PAYLOAD.inspectionResult,
+      raw: INSPECTION_PAYLOAD.inspectionResult,
+    })
+  })
+
+  it('accepts a per-call siteUrl override and omits languageCode when unset', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json(INSPECTION_PAYLOAD))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await client.inspectUrl({
+      inspectionUrl: 'https://example.com/blog/post',
+      siteUrl: 'sc-domain:example.com',
+    })
+
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body.siteUrl).toBe('sc-domain:example.com')
+    expect(body.languageCode).toBeUndefined()
+  })
+
+  it('keeps absent optional fields absent and defaults arrays to empty', async () => {
+    const payload = {
+      inspectionResult: {
+        indexStatusResult: {
+          verdict: 'FAIL',
+          robotsTxtState: 'ROBOTS_TXT_STATE_UNSPECIFIED',
+          indexingState: 'INDEXING_STATE_UNSPECIFIED',
+          pageFetchState: 'NOT_FOUND',
+        },
+      },
+    }
+    const { fetchImpl } = createMockFetch(() => Response.json(payload))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const result = await client.inspectUrl({ inspectionUrl: 'https://example.com/missing' })
+
+    expect(result).toEqual({
+      indexStatusResult: {
+        verdict: 'FAIL',
+        robotsTxtState: 'ROBOTS_TXT_STATE_UNSPECIFIED',
+        indexingState: 'INDEXING_STATE_UNSPECIFIED',
+        pageFetchState: 'NOT_FOUND',
+        referringUrls: [],
+        sitemap: [],
+      },
+      raw: payload.inspectionResult,
+    })
+    expect('coverageState' in result.indexStatusResult).toBe(false)
+  })
+
+  it('passes through amp/rich results via raw', async () => {
+    const payload = {
+      inspectionResult: {
+        indexStatusResult: {
+          verdict: 'PASS',
+          coverageState: 'Submitted and indexed',
+          robotsTxtState: 'ALLOWED',
+          indexingState: 'INDEXING_ALLOWED',
+          pageFetchState: 'SUCCESSFUL',
+        },
+        richResultsResult: { detectedItems: [{ richResultType: 'Product snippets' }] },
+        ampResult: { verdict: 'PASS' },
+      },
+    }
+    const { fetchImpl } = createMockFetch(() => Response.json(payload))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const result = await client.inspectUrl({ inspectionUrl: 'https://example.com/amp' })
+
+    expect(result.raw).toEqual(payload.inspectionResult)
+    expect(result.raw.richResultsResult).toEqual({
+      detectedItems: [{ richResultType: 'Product snippets' }],
+    })
+  })
+
+  it('surfaces 403 permission errors as AnalyticsKitError', async () => {
+    const { fetchImpl } = createMockFetch(() =>
+      Response.json(
+        { error: { code: 403, message: 'User does not have sufficient permission for site' } },
+        { status: 403 },
+      ),
+    )
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client
+      .inspectUrl({ inspectionUrl: 'https://example.com/blog/post' })
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).platform).toBe('gsc')
+    expect((error as AnalyticsKitError).status).toBe(403)
+    expect((error as AnalyticsKitError).message).toContain('sufficient permission')
+  })
+
+  it('surfaces 404 errors as AnalyticsKitError', async () => {
+    const { fetchImpl } = createMockFetch(() =>
+      Response.json(
+        { error: { code: 404, message: 'Requested entity was not found.' } },
+        { status: 404 },
+      ),
+    )
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client
+      .inspectUrl({ inspectionUrl: 'https://example.com/blog/post' })
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).status).toBe(404)
+    expect((error as AnalyticsKitError).message).toContain('not found')
+  })
+
+  it('throws a parse error when indexStatusResult is missing', async () => {
+    const { fetchImpl } = createMockFetch(() => Response.json({ inspectionResult: {} }))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client
+      .inspectUrl({ inspectionUrl: 'https://example.com/blog/post' })
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).kind).toBe('parse')
+    expect((error as AnalyticsKitError).message).toContain('indexStatusResult')
+  })
+
+  it('wraps network failures', async () => {
+    const client = createGscClient({
+      env: ENV,
+      auth: stubAuth,
+      fetchImpl: (async () => {
+        throw new TypeError('fetch failed')
+      }) as typeof fetch,
+    })
+
+    const error = await client
+      .inspectUrl({ inspectionUrl: 'https://example.com/blog/post' })
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).kind).toBe('network')
+    expect((error as AnalyticsKitError).url).toBe(INSPECTION_URL)
+  })
+
+  it('rejects invalid inputs before calling the API', async () => {
+    let fetchCalls = 0
+    const client = createGscClient({
+      env: ENV,
+      auth: stubAuth,
+      fetchImpl: (async () => {
+        fetchCalls += 1
+        return Response.json(INSPECTION_PAYLOAD)
+      }) as typeof fetch,
+    })
+
+    await expect(
+      client.inspectUrl({ inspectionUrl: 'example.com/blog/post' }),
+    ).rejects.toThrow(AnalyticsKitConfigError)
+    await expect(
+      client.inspectUrl({ inspectionUrl: 'ftp://example.com/blog/post' }),
+    ).rejects.toThrow(AnalyticsKitConfigError)
+    await expect(
+      client.inspectUrl({
+        inspectionUrl: 'https://example.com/blog/post',
+        siteUrl: 'https://example.com',
+      }),
+    ).rejects.toThrow(/Invalid GSC_SITE_URL/)
+    await expect(
+      client.inspectUrl({
+        inspectionUrl: 'https://example.com/blog/post',
+        languageCode: '   ',
+      }),
+    ).rejects.toThrow(/languageCode/)
+    expect(fetchCalls).toBe(0)
+  })
+
+  it('validates the whole batch before sending any request', async () => {
+    let fetchCalls = 0
+    const client = createGscClient({
+      env: ENV,
+      auth: stubAuth,
+      fetchImpl: (async () => {
+        fetchCalls += 1
+        return Response.json(INSPECTION_PAYLOAD)
+      }) as typeof fetch,
+    })
+
+    await expect(
+      client.inspectUrls(['https://example.com/a', 'https://example.com/b', 'not-a-url']),
+    ).rejects.toThrow(AnalyticsKitConfigError)
+    expect(fetchCalls).toBe(0)
+  })
+
+  it('inspects a batch sequentially and preserves order', async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} })
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await Promise.resolve()
+      inFlight -= 1
+      return Response.json(INSPECTION_PAYLOAD)
+    }) as typeof fetch
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const results = await client.inspectUrls(
+      ['https://example.com/a', 'https://example.com/b'],
+      { siteUrl: 'sc-domain:example.com', languageCode: 'en-US' },
+    )
+
+    expect(calls).toHaveLength(2)
+    expect(
+      calls.map((call) => JSON.parse(String(call.init.body)).inspectionUrl),
+    ).toEqual(['https://example.com/a', 'https://example.com/b'])
+    for (const call of calls) {
+      expect(call.url).toBe(INSPECTION_URL)
+      expect(JSON.parse(String(call.init.body))).toMatchObject({
+        siteUrl: 'sc-domain:example.com',
+        languageCode: 'en-US',
+      })
+    }
+    expect(maxInFlight).toBe(1)
+    expect(results).toHaveLength(2)
+  })
+
+  it('stops a batch on the first failure', async () => {
+    let requestCount = 0
+    const { fetchImpl } = createMockFetch(() => {
+      requestCount += 1
+      if (requestCount === 2) {
+        return Response.json({ error: { message: 'permission denied' } }, { status: 403 })
+      }
+      return Response.json(INSPECTION_PAYLOAD)
+    })
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client
+      .inspectUrls([
+        'https://example.com/a',
+        'https://example.com/b',
+        'https://example.com/c',
+      ])
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).status).toBe(403)
+    expect(requestCount).toBe(2)
+  })
+
+  it('returns an empty array for an empty batch without calling the API', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json(INSPECTION_PAYLOAD))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.inspectUrls([])).resolves.toEqual([])
+    expect(calls).toHaveLength(0)
+  })
+})
