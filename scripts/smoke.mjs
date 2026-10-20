@@ -14,7 +14,6 @@ const {
   createGscClient,
   createGa4Client,
   createClarityClient,
-  createKdClient,
   createBingClient,
   createAhrefsClient,
   AnalyticsKitError,
@@ -89,15 +88,6 @@ async function runCase(name, fn) {
     console.log(`    ${describeError(error)}`)
   }
 }
-
-await runCase('KD 关键词难度', async () => {
-  const kd = createKdClient({ env, timeoutMs: TIMEOUT_MS })
-  const result = await kd.estimateKeywordDifficulty({ keyword: 'ai photo editor', gl: 'us' })
-  if (typeof result.score !== 'number' || !Array.isArray(result.details)) {
-    throw new Error('响应结构不符合预期')
-  }
-  return `score=${result.score} level=${result.level} type=${result.keywordType} 明细 ${result.details.length} 行`
-})
 
 await runCase('Clarity 实时洞察', async () => {
   const clarity = createClarityClient({ env, timeoutMs: TIMEOUT_MS })

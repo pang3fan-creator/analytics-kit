@@ -75,20 +75,6 @@ export {
   type RawMetricGroup,
 } from './clarity/index.js'
 export {
-  createKdClient,
-  type CreateKdClientOptions,
-  type KdClient,
-  type KdDetailRow,
-  type KdEngagement,
-  type KdEstimateParams,
-  type KdEstimateResult,
-  type KdKeywordType,
-  type KdLevel,
-  type KdLinkBudget,
-  type KdLinkBudgetTrack,
-  type KdTrend,
-} from './kd/index.js'
-export {
   createBingClient,
   validateBingSiteUrl,
   type CreateBingClientOptions,

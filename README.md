@@ -1,13 +1,12 @@
 # analytics-kit
 
-类型安全的网站分析数据查询客户端，用于在 Node.js / Cloudflare Workers / Deno / Bun 中查询六个平台的数据：
+类型安全的网站分析数据查询客户端，用于在 Node.js / Cloudflare Workers / Deno / Bun 中查询五个平台的数据：
 
 - **Google Search Console**（搜索表现：点击/展示/排名/CTR）
 - **Google Analytics 4**（runReport 报表）
 - **Microsoft Clarity**（仪表盘指标 + 实验性会话列表）
 - **Bing Webmaster Tools**（排名与流量 / 关键词 / 页面）
 - **Ahrefs**（免费公开端点：域名权重 DR 查询）
-- **关键词难度（哥飞版）**（seo.web.cafe 的关键词难度分、搜索量趋势与外链预算；走旧版单工具端点）
 
 零 Node 专有依赖（仅 `jose`），基于全局 `fetch`，可在 Node.js 18+ / Cloudflare Workers / Deno / Bun 中运行。刻意不使用 `googleapis` 等官方包，因为它们依赖的 google-auth-library/gaxios 栈无法可靠运行在 Workers 等 edge 运行时。
 
@@ -20,7 +19,6 @@
 | Bing Webmaster Tools | `createBingClient` | `getRankAndTrafficStats` / `getQueryStats` / `getPageStats` | `BING_API_KEY` + `BING_SITE_URL` |
 | Ahrefs | `createAhrefsClient` | `getDomainRating` / `getLimitsAndUsage` | `AHREFS_API_KEY` |
 | Microsoft Clarity | `createClarityClient` | `getLiveInsights` / `getRawLiveInsights` / `listSessions` | `CLARITY_API_TOKEN` |
-| 关键词难度（哥飞版） | `createKdClient` | `estimateKeywordDifficulty` / `estimateKeywordDifficultyMarkdown` | `KD_API_TOKEN` |
 
 ## 目录
 
@@ -35,7 +33,6 @@
   - [Bing Webmaster Tools](#bing-webmaster-tools)
   - [Ahrefs](#ahrefs)
   - [Microsoft Clarity](#microsoft-clarity)
-  - [关键词难度（哥飞版）](#关键词难度哥飞版)
 - [在 Cloudflare Workers 中使用](#在-cloudflare-workers-中使用)
 - [错误处理](#错误处理)
 - [平台限制速查](#平台限制速查)
@@ -80,11 +77,6 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 - 注意：`site-audit/*`、`keywords-explorer/*` 等订阅端点在公共 Key 下会 401（返 `["Error","Unauthorized"]`），仅 `subscription-info/limits-and-usage` 在付费计划下可用；本库目前只实现免费能力，付费端点待升级 Lite+ 后按需扩展
 - 域名权重数据公开显示需标注 "Domain Rating by Ahrefs"（[许可条款](http://ahrefs.com/legal/domain-rating-license)）
 
-### 关键词难度（哥飞版）
-
-- 在 [seo.web.cafe/kd](https://seo.web.cafe/kd) 登录后生成 API Token（`wc_mcp_` 前缀）
-- 该工具与网页 / MCP / HTTP API 共享每日额度（游客 10 / 登录 100 / VIP 500），另有 10 次/分钟保险丝
-
 ## 环境变量
 
 | 变量 | 说明 |
@@ -97,7 +89,6 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 | `BING_API_KEY` | Bing Webmaster API Key（设置 → API Access → API Key，账号级） |
 | `BING_SITE_URL` | Bing 站点标识，URL-prefix 形式，如 `https://example.com/` |
 | `AHREFS_API_KEY` | Ahrefs APIv3 Key（Account settings → API keys；免费公共端点无需订阅） |
-| `KD_API_TOKEN` | 关键词难度（哥飞版）API Token，在 [seo.web.cafe/kd](https://seo.web.cafe/kd) 登录后生成（`wc_mcp_` 前缀） |
 
 所有变量都可以不设——改为在创建客户端时显式传参（Cloudflare Workers 无 process.env 时用这种方式）。
 
@@ -140,7 +131,6 @@ const gsc = createGscClient({
 | `createBingClient` | `apiKey` / `siteUrl` |
 | `createAhrefsClient` | `apiKey` |
 | `createClarityClient` | `apiToken` |
-| `createKdClient` | `apiToken` |
 
 所有客户端还都接受 `env`（自定义环境变量记录）、`fetchImpl`（自定义 fetch）和 `timeoutMs`。GSC / GA4 还接受 `auth`（自定义 `GoogleTokenProvider`，例如复用业务侧已有的 access token）。
 
@@ -332,37 +322,6 @@ const sessions = await clarity.listSessions({
 
 响应结构未文档化，返回解析后的 JSON 原样值。
 
-### 关键词难度（哥飞版）
-
-```ts
-import { createKdClient } from '@pang3fan-creator/analytics-kit'
-
-const kd = createKdClient()
-
-const result = await kd.estimateKeywordDifficulty({
-  keyword: 'ai photo editor', // 必填，英文关键词
-  gl: 'us',                   // 可选，默认 us
-  hl: 'en',                   // 可选，默认 en
-  force: true,                // 可选，跳过 7 天结论缓存强制重算
-})
-
-result.score          // 难度分 0–100（品牌词为「衍生内容进入难度」口径）
-result.level          // '极易' | '容易' | '中等' | '困难' | '极难'
-result.keywordType    // 'generic' | 'brand'（自动识别品牌词）
-result.reasons        // 中文判断原因与各信号加减分明细
-result.keywordVolume  // 月搜索量（可能为 null）
-result.keywordTrend   // { domain, volume, estimatedValue, ratio }，ratio ≥ 1 表示快速上升期
-result.linkBudget     // 进入前十的引用域预算：quality / directory 两轨 low/mid/high
-result.details        // 前十盘面明细：DR、访问量、域名年龄、是否专门经营、体验数据等
-
-// 自包含 Markdown 报告（适合存档 / 转发 / 喂给 AI）
-const report = await kd.estimateKeywordDifficultyMarkdown({ keyword: 'ai logo maker' })
-```
-
-额度说明：网页 / MCP / HTTP API 三端共用每日额度（游客 10 次、登录用户 100 次、VIP 500 次），另有每分钟 10 次的瞬时保险丝；429 错误体中的 `code` 字段可区分 `rate`（触发保险丝）与 `quota`（额度用完）。
-
-端点说明：本库封装的是该工具的**旧版单工具端点** `GET https://seo.web.cafe/kd/api/v1/kd`，返回扁平 JSON（就是上面的字段结构）；`estimateKeywordDifficultyMarkdown` 会带 `format=markdown` **再发一次请求**。同一家另有一套新的统一 API（[seo.web.cafe/api](https://seo.web.cafe/api/)，32 个接口，`POST /api/v1/<tool>`，响应为 `{ ok, tool, requestId, credits, data, markdown }` 信封），按次扣积分、无免费额度，本库**未封装**。
-
 ## Cloudflare Workers 中使用
 
 Workers 没有 `process.env`，创建客户端时显式传配置即可：
@@ -391,7 +350,7 @@ try {
   await gsc.searchAnalytics({ ... })
 } catch (error) {
   if (error instanceof AnalyticsKitError) {
-    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'kd' | 'bing' | 'ahrefs' | 'google-auth'
+    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'bing' | 'ahrefs' | 'google-auth'
     error.kind      // 'http' | 'network' | 'timeout' | 'abort' | 'parse'
     error.status    // HTTP 状态码（仅 kind === 'http' 时存在）
     error.body      // 服务端错误体（仅 HTTP 错误）
@@ -410,18 +369,18 @@ try {
 | 401 | 凭据无效或已过期；重新生成 token / 检查服务账号密钥 |
 | 403 | 服务账号未被加入对应资源；GSC 的 `inspectUrl` 需要 Owner 或 Full；也可能是对应的 Google API 未启用 |
 | 404 | 资源不存在（`GSC_SITE_URL` / `GA4_PROPERTY_ID` / Bing 站点）；GSC 待查 URL 不属于资源时更常见 403 |
-| 429 | 触发限速或日额度用尽；KD 的 `error.body.code` 可区分 `rate` 与 `quota` |
+| 429 | 触发限速或日额度用尽 |
 
 `error.body` 保留服务端原始错误体；排查时优先看 `body.error.message`。
 
 ## 平台限制速查
 
-| 限制 | GSC | GA4 | Clarity | 关键词难度（哥飞版） | Bing | Ahrefs |
-|---|---|---|---|---|---|---|
-| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 单关键词一次查询 | 近月按天聚合，无分行参数 | 单域名 DR 一次查询 |
-| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 实时计算 + 7 天结论缓存 | 约一个月（按天） | 实时 |
-| 频率限制 | 1,200 QPM/站点（searchAnalytics）；URL Inspection 2,000 QPD / 600 QPM | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 三端共享日额度（游客 10 / 登录 100 / VIP 500）+ 10 次/分钟 | 官方未公开限额（宽松） | 免费公开端点 0 units，无公布限额 |
-| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 实时 | 4–5 天 | 实时 |
+| 限制 | GSC | GA4 | Clarity | Bing | Ahrefs |
+|---|---|---|---|---|---|
+| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 近月按天聚合，无分行参数 | 单域名 DR 一次查询 |
+| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 约一个月（按天） | 实时 |
+| 频率限制 | 1,200 QPM/站点（searchAnalytics）；URL Inspection 2,000 QPD / 600 QPM | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 官方未公开限额（宽松） | 免费公开端点 0 units，无公布限额 |
+| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 4–5 天 | 实时 |
 
 GA4 注意：单请求最多返回 250,000 行；`runReportAll` 通过 offset 深翻页拉取更大结果集时，官方服务端在大 offset 下可能出现不稳定或超时，建议用 `maxRows` 控制总量或缩小维度基数。
 
@@ -436,7 +395,7 @@ pnpm build                               # tsdown 构建 dist/
 pnpm exec vitest run tests/gsc.test.ts   # 只跑单个平台的测试
 ```
 
-真实凭据冒烟：`node scripts/smoke.mjs` 会依次打六个平台的真实接口（GSC 另含一条 URL Inspection 用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
+真实凭据冒烟：`node scripts/smoke.mjs` 会依次打五个平台的真实接口（GSC 另含一条 URL Inspection 用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
 
 ```bash
 NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
@@ -448,6 +407,6 @@ NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
 SMOKE_ONLY='GSC URL 检查' NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
 ```
 
-`NODE_USE_ENV_PROXY=1` 需要 Node ≥ 24；KD / Clarity / Bing / Ahrefs 可直连。该脚本不打进发布包（`files: ["dist"]`）。
+`NODE_USE_ENV_PROXY=1` 需要 Node ≥ 24；Clarity / Bing / Ahrefs 可直连。该脚本不打进发布包（`files: ["dist"]`）。
 
 发布：`npm publish`（需先登录 npm 账号 `pang3fan-creator`；`prepublishOnly` 钩子会自动跑 typecheck + test + build）。

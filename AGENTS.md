@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-- `src/` contains the published TypeScript ESM library. Each platform has a module directory such as `src/gsc/`, `src/ga4/`, `src/clarity/`, `src/bing/`, `src/ahrefs/`, and `src/kd/`.
+- `src/` contains the published TypeScript ESM library. Each platform has a module directory such as `src/gsc/`, `src/ga4/`, `src/clarity/`, `src/bing/`, and `src/ahrefs/`.
 - Keep platform-specific clients, public types, and local exports together in that platform directory. Re-export public APIs through `src/index.ts`.
 - Shared configuration, authentication, and error behavior belong in `src/config.ts`, `src/auth/`, and `src/errors.ts`.
 - `tests/` contains Vitest unit tests named `<platform>.test.ts` (plus `google-auth.test.ts` for the shared Google auth layer). `scripts/smoke.mjs` runs optional real-API checks against local credentials.
@@ -37,7 +37,6 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 - **Ahrefs**: A free/public APIv3 key only works against `/public/*` endpoints; subscription endpoints (`site-audit/*`, `subscription-info/*`, …) return `["Error","Unauthorized"]` (401) rather than 403. The `limits-and-usage` success payload is nested under `limits_and_usage` and the plan field is `subscription`, not `plan`. Domain Rating data displayed publicly requires the "Domain Rating by Ahrefs" attribution.
 - **GSC**: Domain properties must be queried with `sc-domain:` prefix; passing a URL-prefix identifier for a domain property returns 403 "insufficient permission". Both register as "tanship.app" in the GSC UI. URL Inspection (`inspectUrl`) additionally requires Owner or Full permission on the property (Restricted returns 403), is limited to 2,000 QPD / 600 QPM per property, reports the indexed version rather than a live fetch, and only normalizes `indexStatusResult`; `ampResult`/`richResultsResult` are available verbatim via `raw`.
 - **Clarity**: Tokens are bound to a single project; the official API only covers the last 3 days and allows 10 calls/day/project.
-- **KD (seo.web.cafe)**: This library wraps only the legacy single-tool endpoint `GET https://seo.web.cafe/kd/api/v1/kd`, which returns a flat JSON object; `estimateKeywordDifficultyMarkdown` sends a second request with `format=markdown`. On that endpoint the daily quota is shared across the web UI, MCP, and HTTP API (guest 10 / logged-in 100 / VIP 500 per day), plus a 10 req/min circuit breaker; the `code` field (not `error`) in the 429 body distinguishes `rate` from `quota`. The same vendor also runs a separate unified API (`https://seo.web.cafe/api/`, 32 tools, `POST /api/v1/<tool>`, `{ ok, tool, requestId, credits, data, markdown }` envelope) that is credit-billed with no free quota — deliberately not wrapped here.
 
 ## Environment Variables
 
@@ -49,7 +48,6 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 | `CLARITY_API_TOKEN` | Per-project Clarity API token |
 | `BING_API_KEY` / `BING_SITE_URL` | Bing Webmaster API key + URL-prefix site identifier |
 | `AHREFS_API_KEY` | Ahrefs APIv3 key (free/public endpoints need no subscription) |
-| `KD_API_TOKEN` | seo.web.cafe keyword-difficulty token (`wc_mcp_` prefix) |
 
 Real values live only in the untracked `.env`; `.env.example` holds names and placeholders.
 
