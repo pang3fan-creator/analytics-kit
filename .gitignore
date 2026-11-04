@@ -6,4 +6,4 @@ dist/
 .DS_Store
 google_*.json
 
-gitignore/
+local/
