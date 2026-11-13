@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-- `src/` contains the published TypeScript ESM library. Each platform has a module directory such as `src/gsc/`, `src/ga4/`, `src/clarity/`, `src/bing/`, and `src/ahrefs/`.
+- `src/` contains the published TypeScript ESM library. Each platform has a module directory such as `src/gsc/`, `src/ga4/`, `src/clarity/`, and `src/bing/`.
 - Keep platform-specific clients, public types, and local exports together in that platform directory. Re-export public APIs through `src/index.ts`.
 - Shared configuration, authentication, and error behavior belong in `src/config.ts`, `src/auth/`, and `src/errors.ts`.
 - `tests/` contains Vitest unit tests named `<platform>.test.ts` (plus `google-auth.test.ts` for the shared Google auth layer). `scripts/smoke.mjs` runs optional real-API checks against local credentials.
@@ -21,7 +21,7 @@ pnpm prepublishOnly            # typecheck, full tests, and build before publish
 NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
 ```
 
-Smoke script prerequisites: build first (it imports `dist/index.mjs`), and have real credentials in the root `.env`. The proxy is only needed for Google endpoints (oauth2.googleapis.com is blocked from mainland China); Bing and Ahrefs are reachable directly. `NODE_USE_ENV_PROXY=1` requires Node >= 24. The script is part of the repo but not of the published tarball (`files: ["dist"]`).
+Smoke script prerequisites: build first (it imports `dist/index.mjs`), and have real credentials in the root `.env`. The proxy is only needed for Google endpoints (oauth2.googleapis.com is blocked from mainland China); Bing and Clarity are reachable directly. `NODE_USE_ENV_PROXY=1` requires Node >= 24. The script is part of the repo but not of the published tarball (`files: ["dist"]`).
 
 ## Coding Style & Naming Conventions
 
@@ -34,7 +34,6 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 ## Platform Gotchas
 
 - **Bing**: JSON protocol only (SOAP/POX retired 2026-08-31). Site identifiers are URL-prefix only — it does not support GSC's `sc-domain:` syntax. Dates come back as `/Date(ms±tz)/` and must be parsed into the local calendar date (not UTC-truncated). `avgClickPosition`/`avgImpressionPosition` are raw ×10 values (UI divides by 10). `GetQueryStats`/`GetPageStats` accept no date parameters — they return the full dataset. The API key is account-level, not site-level.
-- **Ahrefs**: A free/public APIv3 key only works against `/public/*` endpoints; subscription endpoints (`site-audit/*`, `subscription-info/*`, …) return `["Error","Unauthorized"]` (401) rather than 403. The `limits-and-usage` success payload is nested under `limits_and_usage` and the plan field is `subscription`, not `plan`. Domain Rating data displayed publicly requires the "Domain Rating by Ahrefs" attribution.
 - **GSC**: Domain properties must be queried with `sc-domain:` prefix; passing a URL-prefix identifier for a domain property returns 403 "insufficient permission". Both register as "tanship.app" in the GSC UI. URL Inspection (`inspectUrl`) additionally requires Owner or Full permission on the property (Restricted returns 403), is limited to 2,000 QPD / 600 QPM per property, reports the indexed version rather than a live fetch, and only normalizes `indexStatusResult`; `ampResult`/`richResultsResult` are available verbatim via `raw`.
 - **Clarity**: Tokens are bound to a single project; the official API only covers the last 3 days and allows 10 calls/day/project.
 
@@ -47,7 +46,6 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 | `GA4_PROPERTY_ID` | Numeric GA4 property ID |
 | `CLARITY_API_TOKEN` | Per-project Clarity API token |
 | `BING_API_KEY` / `BING_SITE_URL` | Bing Webmaster API key + URL-prefix site identifier |
-| `AHREFS_API_KEY` | Ahrefs APIv3 key (free/public endpoints need no subscription) |
 
 Real values live only in the untracked `.env`; `.env.example` holds names and placeholders.
 

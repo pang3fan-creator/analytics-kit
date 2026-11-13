@@ -1,7 +1,7 @@
 {
   "name": "@pang3fan-creator/analytics-kit",
-  "version": "0.7.0",
-  "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, Bing Webmaster Tools, and Ahrefs. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
+  "version": "0.8.0",
+  "description": "Typed clients for querying Google Search Console, Google Analytics 4, Microsoft Clarity, and Bing Webmaster Tools. Runtime-agnostic (Node.js / Cloudflare Workers / edge).",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -12,7 +12,6 @@
     "microsoft-clarity",
     "bing-webmaster",
     "bing",
-    "ahrefs",
     "seo",
     "analytics",
     "cloudflare-workers"

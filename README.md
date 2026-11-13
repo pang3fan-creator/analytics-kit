@@ -1,12 +1,11 @@
 # analytics-kit
 
-类型安全的网站分析数据查询客户端，用于在 Node.js / Cloudflare Workers / Deno / Bun 中查询五个平台的数据：
+类型安全的网站分析数据查询客户端，用于在 Node.js / Cloudflare Workers / Deno / Bun 中查询四个平台的数据：
 
 - **Google Search Console**（搜索表现：点击/展示/排名/CTR）
 - **Google Analytics 4**（runReport 报表）
 - **Microsoft Clarity**（仪表盘指标 + 实验性会话列表）
 - **Bing Webmaster Tools**（排名与流量 / 关键词 / 页面）
-- **Ahrefs**（免费公开端点：域名权重 DR 查询）
 
 零 Node 专有依赖（仅 `jose`），基于全局 `fetch`，可在 Node.js 18+ / Cloudflare Workers / Deno / Bun 中运行。刻意不使用 `googleapis` 等官方包，因为它们依赖的 google-auth-library/gaxios 栈无法可靠运行在 Workers 等 edge 运行时。
 
@@ -17,7 +16,6 @@
 | Google Search Console | `createGscClient` | `searchAnalytics` / `searchAnalyticsAll` / `inspectUrl` / `inspectUrls` | `GSC_SITE_URL` + Google 服务账号 |
 | Google Analytics 4 | `createGa4Client` | `runReport` / `runReportAll` / `toRowObjects` | `GA4_PROPERTY_ID` + Google 服务账号 |
 | Bing Webmaster Tools | `createBingClient` | `getRankAndTrafficStats` / `getQueryStats` / `getPageStats` | `BING_API_KEY` + `BING_SITE_URL` |
-| Ahrefs | `createAhrefsClient` | `getDomainRating` / `getLimitsAndUsage` | `AHREFS_API_KEY` |
 | Microsoft Clarity | `createClarityClient` | `getLiveInsights` / `getRawLiveInsights` / `listSessions` | `CLARITY_API_TOKEN` |
 
 ## 目录
@@ -31,7 +29,6 @@
   - [Google Search Console](#google-search-console)
   - [Google Analytics 4](#google-analytics-4)
   - [Bing Webmaster Tools](#bing-webmaster-tools)
-  - [Ahrefs](#ahrefs)
   - [Microsoft Clarity](#microsoft-clarity)
 - [在 Cloudflare Workers 中使用](#在-cloudflare-workers-中使用)
 - [错误处理](#错误处理)
@@ -71,12 +68,6 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 - **API Key 按账号生成（不是站点）**，一个 Key 可用于账号下所有已验证站点；删除后必须更新所有引用它的项目
 - 站点标识为 URL-prefix 形式（如 `https://example.com/`），Bing 不支持 Google 的 `sc-domain:` 网域资源语法
 
-### Ahrefs（当前仅免费公开端点）
-
-- Ahrefs → Account settings → **API keys** → 生成 APIv3 Key（无需付费订阅；公共端点免费、消耗 0 units）
-- 注意：`site-audit/*`、`keywords-explorer/*` 等订阅端点在公共 Key 下会 401（返 `["Error","Unauthorized"]`），仅 `subscription-info/limits-and-usage` 在付费计划下可用；本库目前只实现免费能力，付费端点待升级 Lite+ 后按需扩展
-- 域名权重数据公开显示需标注 "Domain Rating by Ahrefs"（[许可条款](http://ahrefs.com/legal/domain-rating-license)）
-
 ## 环境变量
 
 | 变量 | 说明 |
@@ -88,7 +79,6 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 | `CLARITY_API_TOKEN` | Clarity 项目 API Token |
 | `BING_API_KEY` | Bing Webmaster API Key（设置 → API Access → API Key，账号级） |
 | `BING_SITE_URL` | Bing 站点标识，URL-prefix 形式，如 `https://example.com/` |
-| `AHREFS_API_KEY` | Ahrefs APIv3 Key（Account settings → API keys；免费公共端点无需订阅） |
 
 所有变量都可以不设——改为在创建客户端时显式传参（Cloudflare Workers 无 process.env 时用这种方式）。
 
@@ -129,7 +119,6 @@ const gsc = createGscClient({
 | `createGscClient` | `siteUrl` / `clientEmail` / `privateKey` |
 | `createGa4Client` | `propertyId` / `clientEmail` / `privateKey` |
 | `createBingClient` | `apiKey` / `siteUrl` |
-| `createAhrefsClient` | `apiKey` |
 | `createClarityClient` | `apiToken` |
 
 所有客户端还都接受 `env`（自定义环境变量记录）、`fetchImpl`（自定义 fetch）和 `timeoutMs`。GSC / GA4 还接受 `auth`（自定义 `GoogleTokenProvider`，例如复用业务侧已有的 access token）。
@@ -255,25 +244,6 @@ Bing 走官方 **JSON/HTTP 协议**（其 SOAP/POX 协议已于 2026-08-31 退�
 - **日期范围**：`GetQueryStats` / `GetPageStats` 不支持服务端日期参数，返回全量数据，需要窗口时请客户端过滤
 - 误传 `sc-domain:` 形式的站点标识会抛出带说明的 `AnalyticsKitConfigError`
 
-### Ahrefs
-
-```ts
-import { createAhrefsClient } from '@pang3fan-creator/analytics-kit'
-
-const ahrefs = createAhrefsClient() // 自动读环境变量
-
-// 任意域名/URL 的 Domain Rating（0 units，免费）
-const dr = await ahrefs.getDomainRating('tanship.app')
-console.log(dr.domainRating) // 例如 22
-console.log(dr.license)      // 署名条款 URL（公开显示时需标注 "Domain Rating by Ahrefs"）
-
-// 查看当前 Key 的计划/额度（0 units；公共 Key 会 401，需 Lite+ 计划）
-const limits = await ahrefs.getLimitsAndUsage()
-console.log(limits.subscription, limits.unitsUsageApiKey, limits.unitsLimitApiKey, limits.usageResetDate)
-```
-
-当前覆盖官方免费公开端点；`site-audit` / `keywords-explorer` 等订阅端点消耗 API units（50/次起），需要升级到 Lite 及以上后才可用（届时再按需扩展方法）。
-
 ### Microsoft Clarity
 
 ```ts
@@ -350,7 +320,7 @@ try {
   await gsc.searchAnalytics({ ... })
 } catch (error) {
   if (error instanceof AnalyticsKitError) {
-    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'bing' | 'ahrefs' | 'google-auth'
+    error.platform  // 'gsc' | 'ga4' | 'clarity' | 'bing' | 'google-auth'
     error.kind      // 'http' | 'network' | 'timeout' | 'abort' | 'parse'
     error.status    // HTTP 状态码（仅 kind === 'http' 时存在）
     error.body      // 服务端错误体（仅 HTTP 错误）
@@ -375,12 +345,12 @@ try {
 
 ## 平台限制速查
 
-| 限制 | GSC | GA4 | Clarity | Bing | Ahrefs |
-|---|---|---|---|---|---|
-| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 近月按天聚合，无分行参数 | 单域名 DR 一次查询 |
-| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 约一个月（按天） | 实时 |
-| 频率限制 | 1,200 QPM/站点（searchAnalytics）；URL Inspection 2,000 QPD / 600 QPM | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 官方未公开限额（宽松） | 免费公开端点 0 units，无公布限额 |
-| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 4–5 天 | 实时 |
+| 限制 | GSC | GA4 | Clarity | Bing |
+|---|---|---|---|---|
+| 单请求行数上限 | 25,000 | 250,000 | 1,000（不可分页） | 近月按天聚合，无分行参数 |
+| 数据窗口 | 16 个月 | 视属性配置 | **仅最近 3 天** | 约一个月（按天） |
+| 频率限制 | 1,200 QPM/站点（searchAnalytics）；URL Inspection 2,000 QPD / 600 QPM | 按 token 配额（标准属性约 200k tokens/天） | **10 次/天/项目** | 官方未公开限额（宽松） |
+| 数据延迟 | 2–3 天 | 数小时–1 天 | 数小时 | 4–5 天 |
 
 GA4 注意：单请求最多返回 250,000 行；`runReportAll` 通过 offset 深翻页拉取更大结果集时，官方服务端在大 offset 下可能出现不稳定或超时，建议用 `maxRows` 控制总量或缩小维度基数。
 
@@ -395,7 +365,7 @@ pnpm build                               # tsdown 构建 dist/
 pnpm exec vitest run tests/gsc.test.ts   # 只跑单个平台的测试
 ```
 
-真实凭据冒烟：`node scripts/smoke.mjs` 会依次打五个平台的真实接口（GSC 另含一条 URL Inspection 用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
+真实凭据冒烟：`node scripts/smoke.mjs` 会依次打四个平台的真实接口（GSC 另含一条 URL Inspection 用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
 
 ```bash
 NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
@@ -407,6 +377,6 @@ NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
 SMOKE_ONLY='GSC URL 检查' NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs
 ```
 
-`NODE_USE_ENV_PROXY=1` 需要 Node ≥ 24；Clarity / Bing / Ahrefs 可直连。该脚本不打进发布包（`files: ["dist"]`）。
+`NODE_USE_ENV_PROXY=1` 需要 Node ≥ 24；Clarity / Bing 可直连。该脚本不打进发布包（`files: ["dist"]`）。
 
 发布：`npm publish`（需先登录 npm 账号 `pang3fan-creator`；`prepublishOnly` 钩子会自动跑 typecheck + test + build）。

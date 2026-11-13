@@ -83,10 +83,3 @@ export {
   type BingQueryRow,
   type BingTrafficRow,
 } from './bing/index.js'
-export {
-  createAhrefsClient,
-  type CreateAhrefsClientOptions,
-  type AhrefsClient,
-  type AhrefsDomainRating,
-  type AhrefsLimitsAndUsage,
-} from './ahrefs/index.js'

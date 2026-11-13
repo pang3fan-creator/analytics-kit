@@ -15,7 +15,6 @@ const {
   createGa4Client,
   createClarityClient,
   createBingClient,
-  createAhrefsClient,
   AnalyticsKitError,
   AnalyticsKitConfigError,
 } = kit
@@ -147,16 +146,6 @@ await runCase('Bing 排名与流量', async () => {
   }
   const latest = traffic[traffic.length - 1]
   return `${traffic.length} 天数据，最新 ${latest.date}: clicks=${latest.clicks} impressions=${latest.impressions}；关键词 ${queries.length} 条，页面 ${pages.length} 条`
-})
-
-await runCase('Ahrefs 域名权重', async () => {
-  const ahrefs = createAhrefsClient({ env, timeoutMs: TIMEOUT_MS })
-  const results = await Promise.all(
-    ['tanship.app', 'tryschedule.com'].map((target) =>
-      ahrefs.getDomainRating(target).then((r) => `${target}=${r.domainRating}`),
-    ),
-  )
-  return results.join('，')
 })
 
 console.log('\n===== 冒烟测试汇总 =====')
