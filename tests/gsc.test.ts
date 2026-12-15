@@ -21,12 +21,18 @@ function createMockFetch(responder: () => Response) {
 const stubAuth = { getAccessToken: async () => 'stub-token' }
 
 describe('validateSiteUrl', () => {
-  it('accepts URL-prefix and domain properties', () => {
+  it('accepts URL-prefix, domain, and platform properties', () => {
     expect(validateSiteUrl('https://example.com/')).toBe('https://example.com/')
     expect(validateSiteUrl('http://example.com/')).toBe('http://example.com/')
     expect(validateSiteUrl('https://example.com/blog/')).toBe('https://example.com/blog/')
     expect(validateSiteUrl('https://example.com/docs/v2/')).toBe('https://example.com/docs/v2/')
     expect(validateSiteUrl('sc-domain:example.com')).toBe('sc-domain:example.com')
+    expect(validateSiteUrl('sc-creator-profile:tiktok.com/user/xyz')).toBe(
+      'sc-creator-profile:tiktok.com/user/xyz',
+    )
+    expect(validateSiteUrl('sc-creator-profile:youtube.com/channel/UC123')).toBe(
+      'sc-creator-profile:youtube.com/channel/UC123',
+    )
   })
 
   it('rejects malformed site URLs', () => {
@@ -34,6 +40,10 @@ describe('validateSiteUrl', () => {
     expect(() => validateSiteUrl('https://example.com/blog')).toThrow(AnalyticsKitConfigError)
     expect(() => validateSiteUrl('example.com/')).toThrow(AnalyticsKitConfigError)
     expect(() => validateSiteUrl('https://example.com//')).toThrow(AnalyticsKitConfigError)
+    expect(() => validateSiteUrl('sc-creator-profile:')).toThrow(AnalyticsKitConfigError)
+    expect(() => validateSiteUrl('sc-creator-profile:tiktok.com/user xyz')).toThrow(
+      AnalyticsKitConfigError,
+    )
   })
 })
 
@@ -323,6 +333,143 @@ describe('createGscClient', () => {
     expect(error).toBeInstanceOf(AnalyticsKitError)
     expect((error as AnalyticsKitError).status).toBe(403)
     expect((error as AnalyticsKitError).message).toContain('permission denied')
+  })
+})
+
+describe('generative AI scope', () => {
+  it('forwards scope with the webMultimodal search type', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json({ rows: [] }))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await client.searchAnalytics({
+      startDate: '2026-11-01',
+      endDate: '2026-11-30',
+      type: 'webMultimodal',
+      scope: 'generativeAi',
+      dimensions: ['page'],
+      rowLimit: 10,
+    })
+
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body).toMatchObject({
+      type: 'webMultimodal',
+      scope: 'generativeAi',
+      dimensions: ['page'],
+      rowLimit: 10,
+    })
+  })
+
+  it('omits scope when unset so existing requests keep the API default', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json({ rows: [] }))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await client.searchAnalytics({ startDate: '2026-11-01', endDate: '2026-11-30' })
+
+    expect(JSON.parse(String(calls[0]?.init.body))).not.toHaveProperty('scope')
+  })
+
+  it('forwards scope through searchAnalyticsAll pagination', async () => {
+    let page = 0
+    const { fetchImpl, calls } = createMockFetch(() => {
+      page += 1
+      return Response.json({
+        rows: page === 1 ? [{ keys: ['https://example.com/a'], clicks: 1 }] : [],
+      })
+    })
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await client.searchAnalyticsAll(
+      {
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+        type: 'web',
+        scope: 'generativeAi',
+        rowLimit: 1,
+      },
+      { maxRows: 5 },
+    )
+
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      expect(JSON.parse(String(call.init.body)).scope).toBe('generativeAi')
+    }
+  })
+})
+
+describe('sites', () => {
+  const SITES_URL = 'https://www.googleapis.com/webmasters/v3/sites'
+  const WEB_SITE = {
+    siteUrl: 'https://example.com/',
+    permissionLevel: 'siteOwner',
+  }
+  const PLATFORM_SITE = {
+    siteUrl: 'sc-creator-profile:tiktok.com/user/xyz',
+    permissionLevel: 'siteFullUser',
+    platformProperty: { platform: 'tiktok', handle: '@example' },
+  }
+
+  it('lists website and platform properties', async () => {
+    const { fetchImpl, calls } = createMockFetch(() =>
+      Response.json({ siteEntry: [WEB_SITE, PLATFORM_SITE] }),
+    )
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.listSites()).resolves.toEqual([WEB_SITE, PLATFORM_SITE])
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe(SITES_URL)
+    expect(calls[0]?.init.method).toBe('GET')
+    const headers = calls[0]?.init.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer stub-token')
+  })
+
+  it('returns an empty array when siteEntry is absent', async () => {
+    const { fetchImpl } = createMockFetch(() => Response.json({}))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.listSites()).resolves.toEqual([])
+  })
+
+  it('gets a site using the configured platform property URL', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json(PLATFORM_SITE))
+    const client = createGscClient({
+      env: { ...ENV, GSC_SITE_URL: PLATFORM_SITE.siteUrl },
+      auth: stubAuth,
+      fetchImpl,
+    })
+
+    await expect(client.getSite()).resolves.toEqual(PLATFORM_SITE)
+    expect(calls[0]?.url).toBe(`${SITES_URL}/${encodeURIComponent(PLATFORM_SITE.siteUrl)}`)
+  })
+
+  it('gets a site by explicit URL and validates it before sending a request', async () => {
+    const { fetchImpl, calls } = createMockFetch(() => Response.json(WEB_SITE))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    await expect(client.getSite('sc-domain:example.com')).resolves.toEqual(WEB_SITE)
+    expect(calls[0]?.url).toBe(`${SITES_URL}/sc-domain%3Aexample.com`)
+    await expect(client.getSite('not-a-site-url')).rejects.toThrow(/Invalid GSC_SITE_URL/)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('surfaces HTTP errors from the Sites API', async () => {
+    const { fetchImpl } = createMockFetch(() =>
+      Response.json({ error: { message: 'permission denied' } }, { status: 403 }),
+    )
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client.listSites().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).status).toBe(403)
+    expect((error as AnalyticsKitError).message).toContain('permission denied')
+  })
+
+  it('wraps malformed Sites API responses as parse failures', async () => {
+    const { fetchImpl } = createMockFetch(() => new Response('<html>oops</html>'))
+    const client = createGscClient({ env: ENV, auth: stubAuth, fetchImpl })
+
+    const error = await client.getSite().catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(AnalyticsKitError)
+    expect((error as AnalyticsKitError).kind).toBe('parse')
   })
 })
 

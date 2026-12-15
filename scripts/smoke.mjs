@@ -109,6 +109,36 @@ await runCase('GSC 搜索表现', async () => {
   return `${rows.length} 行${rows.length === 0 ? '（站点近几日无搜索数据，接口连通即视为通过）' : ''}`
 })
 
+await runCase('GSC 生成式 AI 范围', async () => {
+  const gsc = createGscClient({ env, timeoutMs: TIMEOUT_MS })
+  const end = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10)
+  const start = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10)
+  const response = await gsc.searchAnalytics({
+    startDate: start,
+    endDate: end,
+    type: 'web',
+    scope: 'generativeAi',
+    dimensions: ['page'],
+    rowLimit: 10,
+  })
+  const rows = response.rows ?? []
+  if (rows.length > 0 && 'position' in rows[0]) {
+    throw new Error('generativeAi 响应意外包含 position 字段')
+  }
+  return `${rows.length} 行${rows.length === 0 ? '（该资源近几日无生成式 AI 数据，接口接受 scope 即视为通过）' : ''}`
+})
+
+await runCase('GSC 站点列表', async () => {
+  const gsc = createGscClient({ env, timeoutMs: TIMEOUT_MS })
+  const sites = await gsc.listSites()
+  const current = await gsc.getSite()
+  if (current.siteUrl !== gsc.siteUrl) {
+    throw new Error(`getSite 返回了意外的 siteUrl: ${current.siteUrl}`)
+  }
+  const platforms = sites.filter((site) => site.platformProperty)
+  return `${sites.length} 个资源，其中平台资源 ${platforms.length} 个${platforms.length === 0 ? '（当前账号未暴露平台资源）' : ''}`
+})
+
 await runCase('GSC URL 检查', async () => {
   const gsc = createGscClient({
     env,

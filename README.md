@@ -13,7 +13,7 @@
 
 | 平台 | 客户端 | 主要 API | 必需配置 |
 |---|---|---|---|
-| Google Search Console | `createGscClient` | `searchAnalytics` / `searchAnalyticsAll` / `inspectUrl` / `inspectUrls` | `GSC_SITE_URL` + Google 服务账号 |
+| Google Search Console | `createGscClient` | `searchAnalytics` / `searchAnalyticsAll` / `listSites` / `getSite` / `inspectUrl` / `inspectUrls` | `GSC_SITE_URL` + Google 服务账号 |
 | Google Analytics 4 | `createGa4Client` | `runReport` / `runReportAll` / `toRowObjects` | `GA4_PROPERTY_ID` + Google 服务账号 |
 | Bing Webmaster Tools | `createBingClient` | `getRankAndTrafficStats` / `getQueryStats` / `getPageStats` | `BING_API_KEY` + `BING_SITE_URL` |
 | Microsoft Clarity | `createClarityClient` | `getLiveInsights` / `getRawLiveInsights` / `listSessions` | `CLARITY_API_TOKEN` |
@@ -74,7 +74,7 @@ pnpm add git+ssh://git@github.com/pang3fan-creator/analytics-kit.git
 |---|---|
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | 服务账号邮箱（`client_email`） |
 | `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | 服务账号私钥（`private_key`），单行 `\n` 转义自动还原 |
-| `GSC_SITE_URL` | GSC 属性：`https://example.com/` 或 `sc-domain:example.com` |
+| `GSC_SITE_URL` | GSC 属性：`https://example.com/`、`sc-domain:example.com` 或平台资源 `sc-creator-profile:tiktok.com/user/xyz` |
 | `GA4_PROPERTY_ID` | GA4 纯数字 Property ID（不是 `G-` 开头的数据流 ID） |
 | `CLARITY_API_TOKEN` | Clarity 项目 API Token |
 | `BING_API_KEY` | Bing Webmaster API Key（设置 → API Access → API Key，账号级） |
@@ -148,6 +148,57 @@ const allRows = await gsc.searchAnalyticsAll({
 ```
 
 结果固定按 clicks 降序；`keys[]` 的顺序与请求的 `dimensions` 一致。
+
+#### 生成式 AI 表现数据
+
+`searchAnalytics` 和 `searchAnalyticsAll` 支持可选参数 `scope`。设为 `'generativeAi'` 时，返回 AI 概览、AI 模式等生成式 AI 功能带来的点击、展示和 CTR：
+
+```ts
+const ai = await gsc.searchAnalytics({
+  startDate: '2026-11-01',
+  endDate: '2026-11-30',
+  type: 'web',            // 仅支持 'web' | 'webMultimodal' | 'discover'
+  scope: 'generativeAi',  // 不传则为 'overall'（含生成式 AI）
+  dimensions: ['page'],
+  rowLimit: 10,
+})
+```
+
+- 生成式 AI 数据只支持 `web`（网页文本搜索）、`webMultimodal`（Google Lens、Circle to Search、图片上传等）和 `discover`，数据从 **2026-05-18** 起。其他 `type` 会返回 400。
+- 响应行不含 `position`；`GscRow.position` 已改为可选字段。也不提供 query 级细分，传 `dimensions: ['query']` 会被 API 拒绝（400）。
+- 请求的时间段内没有生成式 AI 展示时，响应可能没有 `rows`。
+
+#### 平台资源与 Sites API
+
+`GSC_SITE_URL` / `siteUrl` 现在也接受平台资源，前缀为 `sc-creator-profile:`。客户端新增只读的 Sites API 封装：
+
+```ts
+const sites = await gsc.listSites() // 所有已验证的网站、网域和平台资源
+for (const site of sites) {
+  console.log(site.siteUrl, site.permissionLevel)
+  if (site.platformProperty) {
+    console.log(site.platformProperty.platform) // 'youtube' | 'instagram' | 'tiktok' | 'x'
+    console.log(site.platformProperty.handle)   // 可选
+  }
+}
+
+// 不传参数时使用客户端的 GSC_SITE_URL
+const site = await gsc.getSite('sc-creator-profile:tiktok.com/user/xyz')
+
+// 用返回的 siteUrl 建客户端，即可查询该平台资源的表现
+const platformGsc = createGscClient({ siteUrl: site.siteUrl })
+const platformAi = await platformGsc.searchAnalytics({
+  startDate: '2026-11-01',
+  endDate: '2026-11-30',
+  type: 'web',
+  scope: 'generativeAi',
+  dimensions: ['page'],
+})
+```
+
+- `platformProperty` 只出现在平台资源条目上，包含 `platform` 和可选的 `handle`；网站和网域资源条目保持不变。
+- 仅提供只读的 `listSites` / `getSite`。平台资源不能通过 API 添加或删除，需要在 Search Console 中完成验证。
+- 平台资源的历史数据从完成验证的日期起算。
 
 #### URL 检查（单个 URL 的索引裁决）
 
@@ -356,6 +407,8 @@ GA4 注意：单请求最多返回 250,000 行；`runReportAll` 通过 offset �
 
 Clarity 官方 API 只覆盖近 72 小时且每天仅 10 次调用——若需历史留存，请在业务侧定时调用并将结果持久化到自己的存储。
 
+GSC 注意：`scope: 'generativeAi'` 只支持 `web`、`webMultimodal`、`discover`，不返回 `position`，不能按 `query` 维度分组，历史数据从 2026-05-18 起；平台资源从完成验证的日期起有数据。
+
 ## 开发
 
 ```bash
@@ -365,7 +418,7 @@ pnpm build                               # tsdown 构建 dist/
 pnpm exec vitest run tests/gsc.test.ts   # 只跑单个平台的测试
 ```
 
-真实凭据冒烟：`node scripts/smoke.mjs` 会依次打四个平台的真实接口（GSC 另含一条 URL Inspection 用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
+真实凭据冒烟：`node scripts/smoke.mjs` 会依次打四个平台的真实接口（GSC 另含 URL Inspection、生成式 AI scope 和站点列表用例；需先 `pnpm build`，且根目录 `.env` 里是真值）。所有 Google 端点（GSC / GA4 的 token 交换与查询、GSC URL Inspection）需要代理：
 
 ```bash
 NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:8118 node scripts/smoke.mjs

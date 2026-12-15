@@ -34,7 +34,7 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 ## Platform Gotchas
 
 - **Bing**: JSON protocol only (SOAP/POX retired 2026-08-31). Site identifiers are URL-prefix only — it does not support GSC's `sc-domain:` syntax. Dates come back as `/Date(ms±tz)/` and must be parsed into the local calendar date (not UTC-truncated). `avgClickPosition`/`avgImpressionPosition` are raw ×10 values (UI divides by 10). `GetQueryStats`/`GetPageStats` accept no date parameters — they return the full dataset. The API key is account-level, not site-level.
-- **GSC**: Domain properties must be queried with `sc-domain:` prefix; passing a URL-prefix identifier for a domain property returns 403 "insufficient permission". Both register as "tanship.app" in the GSC UI. URL Inspection (`inspectUrl`) additionally requires Owner or Full permission on the property (Restricted returns 403), is limited to 2,000 QPD / 600 QPM per property, reports the indexed version rather than a live fetch, and only normalizes `indexStatusResult`; `ampResult`/`richResultsResult` are available verbatim via `raw`.
+- **GSC**: Domain properties must be queried with `sc-domain:` prefix; passing a URL-prefix identifier for a domain property returns 403 "insufficient permission". Both register as "tanship.app" in the GSC UI. `scope: 'generativeAi'` supports only `web`, `webMultimodal`, and `discover` types; it omits `position` and query-level breakdowns, and data starts 2026-05-18. Platform properties use `sc-creator-profile:` site URLs; `sites.list` / `sites.get` include optional `platformProperty` (`platform`, `handle`), and adding or deleting them via API is not supported. URL Inspection (`inspectUrl`) additionally requires Owner or Full permission on the property (Restricted returns 403), is limited to 2,000 QPD / 600 QPM per property, reports the indexed version rather than a live fetch, and only normalizes `indexStatusResult`; `ampResult`/`richResultsResult` are available verbatim via `raw`.
 - **Clarity**: Tokens are bound to a single project; the official API only covers the last 3 days and allows 10 calls/day/project.
 
 ## Environment Variables
@@ -42,7 +42,7 @@ Use Vitest with the Node environment. Mock `fetch` for deterministic unit tests;
 | Variable | Purpose |
 |---|---|
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` / `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | Google service-account credentials (GSC + GA4 share them) |
-| `GSC_SITE_URL` | GSC property: `https://example.com/` or `sc-domain:example.com` |
+| `GSC_SITE_URL` | GSC property: `https://example.com/`, `sc-domain:example.com`, or platform property `sc-creator-profile:tiktok.com/user/xyz` |
 | `GA4_PROPERTY_ID` | Numeric GA4 property ID |
 | `CLARITY_API_TOKEN` | Per-project Clarity API token |
 | `BING_API_KEY` / `BING_SITE_URL` | Bing Webmaster API key + URL-prefix site identifier |

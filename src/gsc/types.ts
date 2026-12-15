@@ -1,4 +1,13 @@
-export type GscSearchType = 'web' | 'image' | 'video' | 'news' | 'discover' | 'googleNews'
+export type GscSearchType =
+  | 'web'
+  | 'image'
+  | 'video'
+  | 'news'
+  | 'discover'
+  | 'googleNews'
+  | 'webMultimodal'
+
+export type GscSearchScope = 'overall' | 'generativeAi'
 
 export type GscDimension = 'date' | 'query' | 'page' | 'country' | 'device'
 
@@ -30,6 +39,8 @@ export interface SearchAnalyticsParams {
   endDate: string
   dimensions?: GscDimension[]
   type?: GscSearchType
+  /** 'generativeAi' is only supported when type is 'web', 'webMultimodal', or 'discover'. */
+  scope?: GscSearchScope
   dimensionFilterGroups?: GscFilterGroup[]
   aggregationType?: GscAggregationType
   rowLimit?: number
@@ -42,12 +53,33 @@ export interface GscRow {
   clicks: number
   impressions: number
   ctr: number
-  position: number
+  /** Not returned when type is 'discover' or 'googleNews', or when scope is 'generativeAi'. */
+  position?: number
 }
 
 export interface SearchAnalyticsResponse {
   rows?: GscRow[]
   responseAggregationType?: string
+}
+
+export type GscPermissionLevel =
+  | 'siteOwner'
+  | 'siteFullUser'
+  | 'siteRestrictedUser'
+  | 'siteUnverifiedUser'
+
+export type GscPlatform = 'youtube' | 'instagram' | 'tiktok' | 'x'
+
+export interface GscPlatformProperty {
+  platform: GscPlatform
+  handle?: string
+}
+
+export interface GscSite {
+  siteUrl: string
+  permissionLevel: GscPermissionLevel
+  /** Present only for platform properties (siteUrl starts with "sc-creator-profile:"). */
+  platformProperty?: GscPlatformProperty
 }
 
 export type GscIndexVerdict =

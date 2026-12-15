@@ -21,6 +21,7 @@ import {
   type GscInspectUrlParams,
   type GscPageFetchState,
   type GscRobotsTxtState,
+  type GscSite,
   type GscUrlInspectionResult,
   type SearchAnalyticsParams,
   type SearchAnalyticsResponse,
@@ -48,6 +49,8 @@ export interface GscClient {
     params: SearchAnalyticsParams,
     options?: { maxRows?: number },
   ): Promise<SearchAnalyticsResponse['rows']>
+  listSites(): Promise<GscSite[]>
+  getSite(siteUrl?: string): Promise<GscSite>
   inspectUrl(params: GscInspectUrlParams): Promise<GscUrlInspectionResult>
   inspectUrls(
     urls: readonly string[],
@@ -99,6 +102,7 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
           endDate: params.endDate,
           dimensions: params.dimensions,
           type: params.type,
+          scope: params.scope,
           dimensionFilterGroups: params.dimensionFilterGroups,
           aggregationType: params.aggregationType,
           rowLimit,
@@ -142,6 +146,39 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
       startRow += rows.length
     }
     return allRows.slice(0, maxRows)
+  }
+
+  async function getSitesJson(url: string): Promise<unknown> {
+    const token = await auth.getAccessToken()
+    let response: Response
+    try {
+      response = await fetchImpl(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: createTimeoutSignal(options.timeoutMs),
+      })
+    } catch (error) {
+      throw wrapRequestError('gsc', url, error)
+    }
+
+    if (!response.ok) await throwApiError('gsc', response)
+    try {
+      return await response.json()
+    } catch (error) {
+      throw wrapRequestError('gsc', url, error, 'parse')
+    }
+  }
+
+  async function listSites(): Promise<GscSite[]> {
+    const entries = asRecord(await getSitesJson(API_BASE))?.siteEntry
+    return Array.isArray(entries) ? (entries as GscSite[]) : []
+  }
+
+  async function getSite(targetSiteUrl: string = siteUrl): Promise<GscSite> {
+    const validatedSiteUrl = validateSiteUrl(targetSiteUrl)
+    return (await getSitesJson(
+      `${API_BASE}/${encodeURIComponent(validatedSiteUrl)}`,
+    )) as GscSite
   }
 
   async function inspectUrl(
@@ -196,7 +233,7 @@ export function createGscClient(options: CreateGscClientOptions = {}): GscClient
     return results
   }
 
-  return { siteUrl, searchAnalytics, searchAnalyticsAll, inspectUrl, inspectUrls }
+  return { siteUrl, searchAnalytics, searchAnalyticsAll, listSites, getSite, inspectUrl, inspectUrls }
 }
 
 export function validateSiteUrl(siteUrl: string): string {
@@ -206,8 +243,11 @@ export function validateSiteUrl(siteUrl: string): string {
   if (/^sc-domain:[^/\s]+$/.test(siteUrl)) {
     return siteUrl
   }
+  if (/^sc-creator-profile:\S+$/.test(siteUrl)) {
+    return siteUrl
+  }
   throw new AnalyticsKitConfigError(
-    `Invalid GSC_SITE_URL "${siteUrl}". Use a URL-prefix property like "https://example.com/" or "https://example.com/blog/", or a domain property like "sc-domain:example.com".`,
+    `Invalid GSC_SITE_URL "${siteUrl}". Use a URL-prefix property like "https://example.com/" or "https://example.com/blog/", a domain property like "sc-domain:example.com", or a platform property like "sc-creator-profile:tiktok.com/user/xyz".`,
   )
 }
 
